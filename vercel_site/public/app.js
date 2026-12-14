@@ -783,9 +783,20 @@ function savedPaceRelations(text, horses) {
   }).join("\n");
 }
 
+// 各列の最内馬の発走枠を基に、外寄りの組がすべてラチ沿いに見えるのを防ぐ。
+function positionFormationLanes(figure, fieldSize) {
+  if (!figure || !fieldSize) return;
+  for (const chip of figure.querySelectorAll(".pace-runner:first-child")) {
+    const gate = Number(chip.dataset.number);
+    const lane = Math.min(2, Math.floor((gate - 0.5) * 3 / fieldSize));
+    chip.parentElement.style.paddingBottom = `calc(${lane} * (clamp(24px, 6vw, 34px) + 3px))`;
+  }
+}
+
 function renderPace() {
   const panel = els.panelPace;
   renderSection(panel, state.parsed?.paceEl, "展開");
+  positionFormationLanes(panel.querySelector(".corner-formation"), Object.keys(state.raceDetail?.race?.grades || {}).length);
   const pre = panel.querySelector("pre");
   if (!pre) return;
   const relations = savedPaceRelations(state.parsed.paceEl.textContent, state.parsed.umaMap || {});
