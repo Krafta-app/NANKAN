@@ -2908,7 +2908,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261215_pace_evidence"
+SCORE_POLICY_VERSION = "v20261215_course_reason"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -3625,7 +3625,7 @@ def _rebuild_race_with_chokyo(p, red_here, rank_here=None):
     # 対戦表のランク表記も最新gradesへ揃える（総合評価/出走馬分析と食い違わないように）。
     match_txt = _relabel_match_grades(p.get("match_txt", ""), horses, grades)
 
-    eval_list_text = build_evaluation_list(grades, horses, scored_data)
+    eval_list_text = build_evaluation_list(grades, horses, scored_data, p.get("current_course"), p.get("verified_dist"))
     final_html = generate_html_output(
         p["year"], p["month"], p["day"], p["place_name"], p["r_num"], p["header1"],
         pace_text, eval_list_text, match_txt, ai_out_clean, p["details_text"], p["index_table_html"],
@@ -10160,7 +10160,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     return tenkai_text, speed_data_list, pace_bonus_map
 
 
-def build_evaluation_list(grades, horses_data, scored_data=None):
+def build_evaluation_list(grades, horses_data, scored_data=None, current_course="", current_dist=None):
     rank_map = {"S": [], "A": [], "B": [], "C": [], "D": [], "E": [], "無": []}
     
     for u, hd in horses_data.items():
@@ -10247,6 +10247,19 @@ def build_evaluation_list(grades, horses_data, scored_data=None):
             speed_items.sort(key=lambda x: (x[0], x[1]))
             eval_text += f"\n⚡速度： {' '.join(x[2] for x in speed_items)}"
 
+    distance = _dist_to_int(current_dist)
+    if current_course and distance:
+        for number, horse in horses_data.items():
+            score = (scored_data or {}).get(number) or (scored_data or {}).get(str(number)) or {}
+            if score.get("common_speed_rank") != 1:
+                continue
+            for run in (horse.get("hist") or [])[:5]:
+                if (isinstance(run, dict) and run.get("place") == current_course
+                        and _dist_to_int(run.get("dist")) == distance
+                        and str(run.get("rank")) in ("1", "2", "3")):
+                    eval_text += (f"\n注目理由： [{number}]{horse['name']}　速度指数1位"
+                                  f"・近5走で{current_course}{distance}m {run['rank']}着")
+                    break
     return eval_text
 
 
@@ -11423,13 +11436,12 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                 course_match = re.search(r'(浦和|川崎|大井|船橋)', header1)
                 current_course = course_match.group(1) if course_match else place_name
                 
-                _meta_dist = nk_data['meta'].get('dist', '')
-                if _meta_dist and str(_meta_dist).isdigit():
-                    current_dist = _meta_dist
-                else:
-                    _dist_m = re.search(r'(\d{1,2},\d{3}|\d{3,4})m', nk_data['meta'].get('course', '') + ' ' + header1)
-                    current_dist = _dist_m.group(1).replace(',', '') if _dist_m else "1400"
-                
+                verified_dist = nk_data['meta'].get('dist')
+                if not _dist_to_int(verified_dist):
+                    dist_match = re.search(r'(\d{1,2},\d{3}|\d{3,4})m', nk_data['meta'].get('course', '') + ' ' + header1)
+                    verified_dist = dist_match.group(1).replace(',', '') if dist_match else None
+                current_dist = verified_dist or "1400"
+
                 is_young = bool(re.search(r'(2歳|3歳)', header1))
                 has_any_history = any(
                     any(isinstance(hs, dict) and hs.get("rank") is not None for hs in h.get("hist", []))
@@ -11485,7 +11497,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                 ai_out_clean = ensure_race_content_in_ai_detail(ai_out_clean, nk_data["horses"])
 
                 match_txt = _fetch_matchup_table_selenium(driver, nk_id, grades, horses_data=nk_data["horses"], current_course=current_course, current_dist=current_dist)
-                eval_list_text = build_evaluation_list(grades, nk_data["horses"], scored_data)
+                eval_list_text = build_evaluation_list(grades, nk_data["horses"], scored_data, current_course, verified_dist)
 
                 # 当日各コース横断の調教上位(赤字＋加点)の集計用に、今走調教の順位キーを控える。
                 for _u, _sd in scored_data.items():
@@ -11536,7 +11548,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                     "index_table_html": index_table_html, "match_txt": match_txt,
                     "horses": nk_data["horses"], "cyokyo": cyokyo, "danwa": danwa,
                     "scored_data": scored_data, "rank_locks": rank_locks,
-                    "current_course": current_course, "current_dist": current_dist,
+                    "current_course": current_course, "current_dist": current_dist, "verified_dist": verified_dist,
                     "post_time": nk_data['meta'].get('post_time', ''),
                 }
 

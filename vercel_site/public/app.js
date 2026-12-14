@@ -349,6 +349,35 @@ function renderHeavyPanelsError(message) {
 }
 
 // ---- data_html から各セクションを取り出し、馬番↔uma_id↔メモ の対応表を作る ----
+// 旧予想は、その予想に保存された指数順位と近走明細だけで注目理由を復元する。
+function archivedCourseReasons(speedEl, details, race) {
+  const distance = String(race.dist || "").replace(/,/g, "");
+  if (!race.place_name || !/^\d{3,4}$/.test(distance) || !details || !speedEl) return [];
+  const leaders = new Set();
+  for (const row of speedEl.querySelectorAll(".speed-index-table tbody tr")) {
+    if (row.cells[0]?.textContent.trim() !== "1") continue;
+    const match = row.cells[1]?.textContent.match(/\[(\d+)\]/);
+    if (match) leaders.add(match[1]);
+  }
+  const reasons = [];
+  for (const block of details.split(/(?=^\[\d+\][^\n]* 騎:)/m)) {
+    const horse = block.match(/^\[(\d+)\](.+?) 騎:/);
+    if (!horse || !leaders.has(horse[1])) continue;
+    const history = block.split("【近走】")[1];
+    if (!history) continue;
+    const runs = history.split(/(?=^\d{2,4}\.\d{1,2}\.\d{1,2}\s)/m).slice(1, 6);
+    for (const run of runs) {
+      const track = run.match(/^\S+\s+([^\s\d]+)(\d{3,4})(?=\s|$)/);
+      const placing = run.match(/→([123])着/);
+      if (track?.[1] !== race.place_name || track[2] !== distance || !placing) continue;
+      reasons.push(`注目理由： [${horse[1]}]${horse[2]}　速度指数1位・近5走で${race.place_name}${distance}m ${placing[1]}着`);
+      leaders.delete(horse[1]);
+      break;
+    }
+  }
+  return reasons;
+}
+
 function parsePrediction(detail) {
   const html = detail?.page?.data_html || "";
   const race = detail?.race || {};
@@ -392,6 +421,10 @@ function parsePrediction(detail) {
       result.umaMap[umaban] = { name, uma_id: umaId, noteText };
       if (noteText || hasPattern) result.notedUmaban.add(String(umaban));
     }
+  }
+  if (!result.evalText.includes("注目理由：")) {
+    const reasons = archivedCourseReasons(result.speedEl, detail.page.data_text, race);
+    if (reasons.length) result.evalText += "\n" + reasons.join("\n");
   }
   return result;
 }

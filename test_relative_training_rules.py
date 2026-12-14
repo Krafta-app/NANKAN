@@ -12,6 +12,26 @@ import nar_history
 import tools.update_nar_speed_reference as nar_updater
 
 
+class CourseReasonTests(unittest.TestCase):
+    def test_track_distance_last_five_and_tied_leaders(self):
+        for place, distance in [("浦和", 800), ("大井", 1600), ("船橋", 1200), ("川崎", 1400)]:
+            with self.subTest(place=place):
+                hit = {"place": place, "dist": str(distance), "rank": 3}
+                miss = dict(hit, dist=distance + 200)
+                histories = [[hit], [miss] * 4 + [hit], [miss] * 5 + [hit],
+                             [dict(hit, place="別場")], [hit], [dict(hit, rank=4)]]
+                horses = {str(i): {"name": f"テスト{i}", "hist": runs}
+                          for i, runs in enumerate(histories, 1)}
+                scores = {u: {"common_speed_index": 80, "common_speed_rank": 2 if u == "5" else 1}
+                          for u in horses}
+                grades = {horse["name"]: "C" for horse in horses.values()}
+                text = kb.build_evaluation_list(grades, horses, scores, place, distance)
+                self.assertEqual(text.splitlines()[0], "【総合評価】  C[1][2][3][4][5][6]")
+                reasons = [line for line in text.splitlines() if line.startswith("注目理由")]
+                self.assertEqual(reasons, [f"注目理由： [{i}]テスト{i}　速度指数1位・近5走で{place}{distance}m 3着"
+                                           for i in (1, 2)])
+
+
 class PacePositionTests(unittest.TestCase):
     def test_outside_stalker_and_missing_history(self):
         def horse(name, runs):
