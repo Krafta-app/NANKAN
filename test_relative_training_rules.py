@@ -32,6 +32,20 @@ class CourseReasonTests(unittest.TestCase):
                                            for i in (1, 2)])
 
 
+class CornerFigureTests(unittest.TestCase):
+    def test_inner_rail_order_and_held_out_runner(self):
+        runners = [{"umaban": u, "est_pos": pos} for u, pos in [(6, 1.2), (3, 1.5), (10, 4.0)]]
+        pace = ("◆ハナと番手　ハナ候補は⑥テスト。\n"
+                f"◆隊列図（内から外） {kb._corner_columns(runners)}\n"
+                "④別馬　序盤の通過順がなく、位置取りは保留。")
+        figure, narrative = kb._formation_figure(pace)
+        doc = kb.BeautifulSoup(figure, "html.parser")
+        self.assertEqual([el["data-number"] for el in doc.select(".pace-runner")], ["3", "6", "10"])
+        self.assertIn("位置保留 ④", doc.get_text())
+        self.assertNotIn("◆隊列図（内から外）", narrative)
+        self.assertIn("ハナ候補は⑥", narrative)
+
+
 class PacePositionTests(unittest.TestCase):
     def test_outside_stalker_and_missing_history(self):
         def horse(name, runs):

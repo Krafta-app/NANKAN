@@ -2908,7 +2908,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261215_course_reason"
+SCORE_POLICY_VERSION = "v20261215_corner_map"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -9284,6 +9284,76 @@ def _circled_num(n):
         pass
     return str(n)
 
+def _corner_order_from_history(runners, course, distance, field_size):
+    """テン速度を含む先頭2頭を残し、後続は同じ枠側での過去の序盤位置に寄せる。"""
+    if course != "川崎" or len(runners) < 3:
+        return runners
+
+    def position(item):
+        index, horse = item
+        total, weight = float(index), 1.0
+        side = _draw_side(field_size, horse["umaban"])
+        for age, run in enumerate((horse.get("hist") or [])[:5]):
+            if not isinstance(run, dict):
+                continue
+            first = str(run.get("pas") or "").split("-")[0]
+            size = _dist_to_int(run.get("field_size"))
+            if not first.isdigit() or size < 2 or not 1 <= int(first) <= size:
+                continue
+            past_distance = _dist_to_int(run.get("dist"))
+            w = 0.25 / (1 + age * 0.5)
+            if run.get("place") == course and past_distance == distance:
+                w *= 1.5
+            elif abs(past_distance - distance) > 300:
+                w *= 0.55
+            if side and _draw_side(size, run.get("gate_no")) == side:
+                w *= 1.5
+            total += w * (int(first) - 1) * (field_size - 1) / (size - 1)
+            weight += w
+        return total / weight
+
+    return runners[:2] + [horse for _, horse in sorted(enumerate(runners[2:], 2), key=position)]
+
+
+def _corner_columns(runners):
+    """近い位置の馬を同じ列に並べ、列内は内側から馬番順に記録する。"""
+    groups = []
+    for horse in runners:
+        if not groups or abs(horse["est_pos"] - groups[-1][0]["est_pos"]) > 1:
+            groups.append([])
+        groups[-1].append(horse)
+    return " ".join(",".join(str(h["umaban"]) for h in sorted(group, key=lambda h: int(h["umaban"])))
+                    for group in groups)
+
+
+def _formation_figure(pace_text):
+    import html as html_lib
+    match = re.search(r"^◆隊列図（内から外） ([0-9, ]+)$", pace_text, re.M)
+    if not match:
+        return "", pace_text
+    groups = [group.split(",") for group in match[1].split()]
+    leader = re.search(r"ハナ候補は([①-⑳])", pace_text)
+    lead = str(ord(leader[1]) - 0x245f) if leader else ""
+    columns = []
+    for group in groups:
+        circles = []
+        for num in group:
+            color = "background:#b93824;color:white;border-color:#912c1c" if num == lead else "background:#fff;color:#20372d;border-color:#52685b"
+            circles.append(f'<span class="pace-runner" data-number="{num}" style="display:grid;place-items:center;box-sizing:border-box;border:1.5px solid;border-radius:50%;width:clamp(24px,6vw,34px);height:clamp(24px,6vw,34px);font:bold 16px/1 system-ui;{color}">{num}</span>')
+        columns.append('<div style="display:flex;flex-direction:column-reverse;gap:3px">' + "".join(circles) + "</div>")
+    unknown = re.findall(r"^([①-⑳])[^\n]*?序盤の通過順がなく、位置取りは保留。", pace_text, re.M)
+    missing = "　位置保留 " + "・".join(unknown) if unknown else ""
+    figure = (
+        '<figure class="corner-formation" style="margin:0 0 12px;padding:12px;background:#f4f7f2;color:#193f32;border:1px solid #cfdbd2;border-radius:10px">'
+        '<figcaption style="font-weight:700">最初のコーナーの想定隊列</figcaption>'
+        '<div style="font-size:12px;margin:5px 0">← 進行方向　｜　外側</div>'
+        '<div style="overflow-x:auto"><div style="display:flex;gap:5px;align-items:flex-end;min-width:max-content;padding:8px 5px 4px;background:#e2eee0;border-bottom:4px double #709681">'
+        + "".join(columns) + '</div></div><small>内ラチ側　● 赤はハナ候補'
+        + html_lib.escape(missing) + '</small></figure>'
+    )
+    return figure, pace_text[:match.start()] + pace_text[match.end():].lstrip("\n")
+
+
 def _pace_position_lines(predictions, horses, patterns, field_size):
     """最初のコーナーまでの位置取りを、近い想定位置と発走時の枠順から描写する。"""
     lines = []
@@ -10054,6 +10124,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         explanation = "ハナ候補がすんなり隊列を先導し、淀みのない平均的なペースで流れると予想される。"
 
     with_corners = [p for p in predictions if p["has_corner_data"]]
+    with_corners = _corner_order_from_history(with_corners, current_place, curr_dist, len(predictions))
     def horse_label(h):
         return f"{_circled_num(h['umaban'])}{h['name']}"
 
@@ -10099,11 +10170,12 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     pace_map = {"ハイペース": "H", "スローペース": "S", "やや速いペース": "M~H", "ミドルペース": "M"}
     pace_abbrev = pace_map.get(pace, pace)
 
-    position_lines = _pace_position_lines(predictions, horses_data, horse_patterns, field_size_today)
+    position_lines = _pace_position_lines(with_corners + [p for p in predictions if not p["has_corner_data"]], horses_data, horse_patterns, field_size_today)
 
     tenkai_text = f"【展開予想】\n"
     tenkai_text += f"◆ペース予想：{pace_abbrev}：{explanation}\n\n"
     tenkai_text += "◆ハナと番手　" + "".join(front_notes) + "\n\n"
+    tenkai_text += f"◆隊列図（内から外） {_corner_columns(with_corners)}\n"
     tenkai_text += "◆最初のコーナーまでの位置取り\n" + "\n".join(position_lines) + "\n\n"
 
     for label in ["逃げ", "先行", "中団"]:
@@ -10119,7 +10191,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     
     # 展開加点①: S/Mペース(前残り想定)の時だけ、前5頭以内(est_pos上位5頭)に+5。
     pace_bonus_map = {}
-    ordered_predictions = sorted(with_corners, key=lambda x: x["est_pos"])
+    ordered_predictions = sorted((p for p in predictions if p["has_corner_data"]), key=lambda x: x["est_pos"])
     if _PACE_POS_BONUS and pace in ("スローペース", "ミドルペース"):
         for p in ordered_predictions[:5]:
             pace_bonus_map[str(p["umaban"])] = _PACE_POS_BONUS_PTS
@@ -10525,7 +10597,8 @@ def generate_html_output(year, month, day, place_name, r_num, header1, pace_text
     format_m = re.sub(r'\*\*\*(.+?)\*\*\*', r'<b style="color:#e00;">\1</b>', format_m)
     format_m = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', format_m)
     match_txt_html = inject_marks(format_m)
-    pace_text_html = _format_small_text_markers(inject_marks(html.escape(pace_text)))
+    formation_html, pace_body = _formation_figure(pace_text)
+    pace_text_html = _format_small_text_markers(inject_marks(html.escape(pace_body)))
     details_text_html = inject_marks(html.escape(details_text).replace('【近走】', '<hr>【近走】'))
 
     html_content = f'''<!DOCTYPE html>
@@ -10625,7 +10698,7 @@ def generate_html_output(year, month, day, place_name, r_num, header1, pace_text
         </div>
     </div>
 
-    <div id="tab-pace" class="tab-content active"><div class="content-box"><pre>{pace_text_html}</pre></div></div>
+    <div id="tab-pace" class="tab-content active"><div class="content-box">{formation_html}<pre>{pace_text_html}</pre></div></div>
     <div id="tab-speed-index" class="tab-content"><div class="content-box">{speed_index_html}</div></div>
     <div id="tab-index" class="tab-content"><div class="content-box" style="overflow-x: auto;">{index_table_html}</div></div>
     <div id="tab-ai" class="tab-content"><div class="content-box"><div style="white-space:pre-wrap;font-family:inherit;margin:0;font-size:0.95em;line-height:1.5;">{format_detailed_text(ai_out_clean)}</div></div></div>
