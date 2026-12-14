@@ -12,6 +12,33 @@ import nar_history
 import tools.update_nar_speed_reference as nar_updater
 
 
+class PacePositionTests(unittest.TestCase):
+    def test_outside_stalker_and_missing_history(self):
+        def horse(name, runs):
+            return {"name": name, "uma_id": name, "jockey": "今回騎手", "prev_jockey": "前走騎手",
+                    "hist": [{"pas": pas, "rank": rank, "jockey": rider, "place": "川崎",
+                              "dist": "1400"} for pas, rank, rider in runs]}
+
+        horses = {"2": horse("内馬", [("1-1", 1, "前走騎手")]),
+                  "5": horse("外馬", [("2-2", 2, "前走騎手"), ("2-3", 3, "今回騎手"),
+                                     ("3-2", 2, "今回騎手")]),
+                  "8": horse("初出走", [])}
+        text, speeds, bonus = kb.predict_pace_python(horses, {}, "川崎1400m")
+        self.assertIn("⑤外馬は②内馬の外から、一歩控えて追走", text)
+        self.assertIn("今回騎手へ（この馬との近走は序盤2・3番手）", text)
+        self.assertIn("位置取りは保留", text)
+        self.assertNotIn("8", bonus)
+        self.assertNotIn("8", [row["umaban"] for row in speeds])
+
+        horses["5"]["jockey"] = "前走騎手"
+        text, _, _ = kb.predict_pace_python(horses, {}, "川崎1400m")
+        self.assertIn("②内馬の外に並びかける候補", text)
+        text, _, _ = kb.predict_pace_python(horses, {}, "川崎1400m",
+                                            {"外馬": {"番手": "◯", "逃げ": "✕"}})
+        self.assertIn("一歩控えて追走", text)
+        self.assertIn("登録メモは番手◯", text)
+
+
 class NarSpeedReferenceUpdaterTests(unittest.TestCase):
     @staticmethod
     def _make_minimal_zip(path):

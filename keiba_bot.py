@@ -2908,7 +2908,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20260917_band_A9_e_rescue"
+SCORE_POLICY_VERSION = "v20261215_pace_evidence"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -9284,6 +9284,72 @@ def _circled_num(n):
         pass
     return str(n)
 
+def _pace_position_lines(predictions, horses, patterns, field_size):
+    """最初のコーナーまでの位置取りを、近い想定位置と発走時の枠順から描写する。"""
+    lines = []
+    previous = None
+    for p in predictions:
+        number = p["umaban"]
+        horse = horses[number]
+        label = f"{_circled_num(number)}{p['name']}"
+        runs = [h for h in (horse.get("hist") or [])[:5] if isinstance(h, dict)]
+        corners = [(h, str(h.get("pas") or "").split("-")[0]) for h in runs]
+        corners = [(h, int(pos)) for h, pos in corners if pos.isdigit() and int(pos) > 0]
+        if not corners:
+            lines.append(f"{label}　序盤の通過順がなく、位置取りは保留。")
+            continue
+
+        pattern = (patterns or {}).get(horse.get("uma_id")) or {}
+        rider = horse.get("jockey")
+        last = horse.get("prev_jockey") or (runs[0].get("jockey") if runs else "")
+        switched = bool(last and rider and last != rider)
+        same = [pos for h, pos in corners if switched and h.get("jockey") == rider]
+        stalk = (p.get("lead_reluctant_comment") or
+                 (not p.get("strong_lead_intent") and
+                  (pattern.get("番手") == "◯" and pattern.get("逃げ") == "✕"
+                   or len(same) >= 2 and all(2 <= pos <= 4 for pos in same))))
+        ep = p["est_pos"]
+        if previous is None:
+            role = "先頭候補" if p.get("has_lead_exp") or p.get("strong_lead_intent") else "先頭に立つ可能性"
+            sentence = f"{label}が{role}。"
+        else:
+            anchor = _circled_num(previous["umaban"]) + previous["name"]
+            near = abs(ep - previous["est_pos"]) <= 1
+            outer = int(number) > int(previous["umaban"])
+            if near and outer and stalk:
+                sentence = f"{label}は{anchor}の外から、一歩控えて追走する想定。"
+            elif near and stalk:
+                sentence = f"{label}は{anchor}を先に行かせ、内の番手を狙う想定。"
+            elif near and outer:
+                sentence = f"{label}は外枠側から{anchor}の外に並びかける候補。"
+            elif near and p.get("kickback_intolerant"):
+                sentence = f"{label}は{anchor}より内から発走。包まれるなら位置を下げる可能性。"
+            elif near:
+                sentence = f"{label}は{anchor}の内で並走する候補。"
+            else:
+                sentence = f"{label}は{anchor}の後ろで運ぶ想定。"
+
+        facts = [f"直近の通過順がある{len(corners)}走の最初の位置は"
+                 + "・".join(str(pos) for _, pos in corners) + "番手"]
+        placed = next(((pos, h["rank"]) for h, pos in corners
+                       if str(h.get("rank", "")).isdigit() and 1 <= int(h["rank"]) <= 3), None)
+        if placed:
+            facts.append(f"{placed[0]}番手から{placed[1]}着の実績")
+        for dim in (_est_pos_position_dim(ep), _gate_pattern_dim(field_size, number)):
+            if dim and pattern.get(dim):
+                facts.append(f"登録メモは{dim}{pattern[dim]}")
+        if switched:
+            switch = f"{last}から{rider}へ"
+            if same:
+                switch += "（この馬との近走は序盤" + "・".join(map(str, same)) + "番手）"
+            else:
+                switch += "（近5走に今回騎手の通過順なし）"
+            facts.append(switch)
+        lines.append(sentence + "\n[[SMALL]]　" + "／".join(facts) + "。[[/SMALL]]")
+        previous = p
+    return lines
+
+
 def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_patterns=None, chokyo_front_umabans=None):
     predictions = []
     chokyo_front_umabans = {str(u) for u in (chokyo_front_umabans or [])}
@@ -9300,7 +9366,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         for h in (d.get("hist") or [])
     )
     if not has_any_pas:
-        return "【展開予想】新馬・デビュー戦のため展開予想は省略します。", [], {}
+        return "【展開予想】序盤の通過順データがないため、位置取りは保留します。", [], {}
 
     nankan_places = ["浦和", "船橋", "大井", "川崎"]
     jra_keywords = ["JRA", "東京", "中山", "阪神", "京都", "中京", "小倉", "新潟", "福島", "函館", "札幌"]
@@ -9346,7 +9412,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             if not pas_str: continue
             pas_parts = pas_str.split("-")
             first_pos_str = pas_parts[0]
-            if not first_pos_str.isdigit(): continue
+            if not first_pos_str.isdigit() or int(first_pos_str) < 1: continue
             first_pos = int(first_pos_str)
             rank = h.get("rank")
 
@@ -9359,9 +9425,10 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             except (TypeError, ValueError):
                 pop_int = None
 
+            rank, pop = rank_int, pop_int
             if first_pos == 1:
                 has_lead_experience = True
-                if rank is not None and rank <= 5: has_lead_good_record = True
+                if rank_int is not None and rank_int <= 5: has_lead_good_record = True
                 if rank_int is not None and rank_int <= 2:
                     has_lead_top2_record = True
                 if (
@@ -9376,7 +9443,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                 has_makuri = True
 
             side_h = _draw_side(h.get("field_size"), h.get("gate_no"))
-            pop_h = h.get("pop")
+            pop_h = pop_int
             good_h = (rank is not None and rank <= 5) or (
                 pop_h is not None and rank is not None and (pop_h - rank) >= 3)
             if side_h == "外":
@@ -9414,7 +9481,6 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             
             for _ in range(weight): weighted_positions.append(adjusted_pos)
             
-            pop = h.get("pop")
             if rank is not None:
                 is_great_run = False
                 if pop is not None and (pop - rank) >= 4: is_great_run = True
@@ -9520,6 +9586,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             "name": name,
             "est_pos": round(est_pos, 2),
             "ideal_pos": ideal_position,
+            "has_corner_data": bool(weighted_positions),
             "hist": hist,
             "has_lead_exp": has_lead_experience,
             "has_lead_good_record": has_lead_good_record,
@@ -9543,8 +9610,11 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             "chokyo_front_adjust": is_chokyo_front,
         })
 
+    if not any(p["has_corner_data"] for p in predictions):
+        return "【展開予想】序盤の通過順データがないため、位置取りは保留します。", [], {}
+
     predictions.sort(key=lambda x: x["est_pos"])
-    top_5 = list(predictions[:5])
+    top_5 = [p for p in predictions if p["has_corner_data"]][:5]
 
     # ★/☆（has_lead_exp）が付く馬の「一つ外」も先手候補テン速度を取得する。
     starred_outer_umabans = set()
@@ -9562,7 +9632,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                 u = int(p["umaban"])
             except (TypeError, ValueError):
                 continue
-            if u in starred_outer_umabans and p["umaban"] not in top_5_keys:
+            if p["has_corner_data"] and u in starred_outer_umabans and p["umaban"] not in top_5_keys:
                 top_5.append(p)
                 top_5_keys.add(p["umaban"])
 
@@ -9900,7 +9970,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             hana_note = sd.get("hana_profile_note", "")
             hana_score = sd.get("hana_acquisition_score")
             hana_txt = f" / {hana_note} / ハナ指数{hana_score:.1f}" if hana_note and hana_score is not None else ""
-            text = f"{_circled_num(sd['umaban'])}{sd['name']}{star}: 最速{max_time:.1f}秒({max_s:.1f}km/h)※{max_info}{bucket_txt}{sd.get('pace_note', '')}{hana_txt}"
+            text = f"{_circled_num(sd['umaban'])}{sd['name']}{star}: 補正後の最速推定{max_s:.1f}km/h（200m換算{max_time:.1f}秒）※{max_info}{bucket_txt}{sd.get('pace_note', '')}{hana_txt}"
         else:
             text = f"{_circled_num(sd['umaban'])}{sd['name']}{star}: テン速度なし(位置)"
         speeds_log.append(text)
@@ -9956,10 +10026,10 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         sprint_super_high = committed_leaders >= 4
         if (committed_leaders >= 2 or pressure >= 2.5) and (not is_sprint or sprint_super_high):
             pace = "ハイペース"
-            explanation = "逃げ経験のある先行馬が複数(またはまくり質・下手な先行騎手が加わり)、序盤〜中盤で流れが速くなりやすい。差し馬の台頭に注意。"
+            explanation = "先行勢の競り合いや中盤からの進出で、流れが速まる想定。先行勢が脚を使えば差し馬に出番。"
         elif committed_leaders == 0 and senkou_count <= 1 and pace_raisers == 0 and pressure < 1.0:
             pace = "スローペース"
-            explanation = "明確に逃げ経験のあるハナ主張馬がおらず(上手い騎手の番手で流れも落ち着き)、隊列が落ち着きやすい。前残りに注意。"
+            explanation = "先手を強く主張する候補が少なく、序盤は落ち着く想定。前残りに注意。"
         elif pressure >= 1.5 or (committed_leaders >= 1 and (committed_leaders + min(pace_raisers, 2)) >= 2):
             pace = "やや速いペース"
             explanation = "逃げ馬に加え番手・まくり勢が競りかけ、先行争いが予想される。中団からの好位差しが有効。"
@@ -9983,7 +10053,20 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         pace = "ミドルペース"
         explanation = "ハナ候補がすんなり隊列を先導し、淀みのない平均的なペースで流れると予想される。"
 
-    leaders = " ".join([f"{_circled_num(h['umaban'])}{h['name']}" for h in predictions[:2]])
+    with_corners = [p for p in predictions if p["has_corner_data"]]
+    def horse_label(h):
+        return f"{_circled_num(h['umaban'])}{h['name']}"
+
+    front_notes = [f"ハナ候補は{horse_label(with_corners[0])}。"]
+    if len(with_corners) >= 2:
+        second = with_corners[1]
+        if len(with_corners) >= 3 and abs(second["est_pos"] - with_corners[2]["est_pos"]) <= 1:
+            front_notes.append(f"番手争いは{horse_label(second)}と{horse_label(with_corners[2])}。")
+        else:
+            front_notes.append(f"番手候補は{horse_label(second)}。")
+    unknown = [horse_label(p) for p in predictions if not p["has_corner_data"]]
+    if unknown:
+        front_notes.append(f"{'、'.join(unknown)}は通過順不足で候補比較の対象外。")
     
     def _danwa_for_umaban(umaban):
         return danwa_data.get(str(umaban), danwa_data.get(umaban, ""))
@@ -10006,7 +10089,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         return text
 
     pos_groups = {"逃げ": [], "先行": [], "中団": [], "後方": []}
-    for p in predictions:
+    for p in with_corners:
         ep = p["est_pos"]
         if ep <= 1.5: pos_groups["逃げ"].append(_candidate_text(p, with_stable_note=True))
         elif ep <= 3.5: pos_groups["先行"].append(_candidate_text(p, with_stable_note=True))
@@ -10016,24 +10099,12 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     pace_map = {"ハイペース": "H", "スローペース": "S", "やや速いペース": "M~H", "ミドルペース": "M"}
     pace_abbrev = pace_map.get(pace, pace)
 
-    formation_parts = []
-    prev_pos = None
-    current_group = []
-    for p in predictions:
-        cn = _circled_num(p['umaban'])
-        if prev_pos is not None and (p['est_pos'] - prev_pos) > 1.0:
-            formation_parts.append(','.join(current_group))
-            current_group = [cn]
-        else:
-            current_group.append(cn)
-        prev_pos = p['est_pos']
-    if current_group:
-        formation_parts.append(','.join(current_group))
-    
+    position_lines = _pace_position_lines(predictions, horses_data, horse_patterns, field_size_today)
+
     tenkai_text = f"【展開予想】\n"
     tenkai_text += f"◆ペース予想：{pace_abbrev}：{explanation}\n\n"
-    tenkai_text += f"◆想定隊列順: \n{' '.join(formation_parts)}\n\n"
-    tenkai_text += f"◆ハナ・先行候補：{leaders}\n"
+    tenkai_text += "◆ハナと番手　" + "".join(front_notes) + "\n\n"
+    tenkai_text += "◆最初のコーナーまでの位置取り\n" + "\n".join(position_lines) + "\n\n"
 
     for label in ["逃げ", "先行", "中団"]:
         if pos_groups[label]:
@@ -10043,12 +10114,12 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                 tenkai_text += f"◆{label}候補：{' / '.join(pos_groups[label])}\n"
 
     if speeds_log:
-        tenkai_text += f"◆先手候補テン速度\n"
+        tenkai_text += f"◆先手候補の推定テン速度（レースの序盤ラップと通過順から換算）\n"
         tenkai_text += "\n".join(speeds_log) + "\n"
     
     # 展開加点①: S/Mペース(前残り想定)の時だけ、前5頭以内(est_pos上位5頭)に+5。
     pace_bonus_map = {}
-    ordered_predictions = sorted(predictions, key=lambda x: x["est_pos"])
+    ordered_predictions = sorted(with_corners, key=lambda x: x["est_pos"])
     if _PACE_POS_BONUS and pace in ("スローペース", "ミドルペース"):
         for p in ordered_predictions[:5]:
             pace_bonus_map[str(p["umaban"])] = _PACE_POS_BONUS_PTS
@@ -10056,7 +10127,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     # 展開加点②: 競馬場×距離の逃げ先行勝率に応じ、ペースを問わず想定隊列の前30%に+3〜7。
     front_rate, front_bonus = _course_front_bonus(current_distance_str, curr_dist)
     if front_bonus and ordered_predictions:
-        front_count = max(1, int(len(ordered_predictions) * 0.30))
+        front_count = min(len(ordered_predictions), max(1, int(len(predictions) * 0.30)))
         for p in ordered_predictions[:front_count]:
             uma_key = str(p["umaban"])
             pace_bonus_map[uma_key] = pace_bonus_map.get(uma_key, 0) + front_bonus

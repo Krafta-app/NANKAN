@@ -728,9 +728,47 @@ async function loadNerai() {
   }
 }
 
+// 保存済み予想では当時の隊列グループだけを使い、同じ組の内外を枠順で読む。
+function savedPaceRelations(text, horses) {
+  const formation = text.match(/◆想定隊列順[:：][ \t]*\n([^\n]+)/);
+  if (!formation) return "";
+  const groups = formation[1].trim().split(/\s+/);
+  if (!groups.every((group) => /^[①-⑳](?:,[①-⑳])*$/.test(group))) return "";
+  const labels = (mark) => mark + (horses[mark.codePointAt(0) - 0x245f]?.name || "");
+  const marks = groups.flatMap((group) => group.split(","));
+  const candidates = groups.find((group) => group.split(",").includes(marks[1]));
+  const secondGroup = candidates?.split(",").filter((mark) => mark !== marks[0]) || [];
+  const runnerUp = secondGroup.length >= 2
+    ? `番手争いは${secondGroup.map(labels).join("・")}。\n`
+    : "";
+  return runnerUp + groups.map((group, i) => {
+    const marks = group.split(",").sort();
+    const [inner, ...outer] = marks.map(labels);
+    const location = i === 0 ? "先頭の組" : `前から${i + 1}組目`;
+    if (!outer.length) return `${location}は${inner}。`;
+    return `${location}は${inner}の外に${outer.join("、その外に")}が並ぶ想定。`;
+  }).join("\n");
+}
+
+function renderPace() {
+  const panel = els.panelPace;
+  renderSection(panel, state.parsed?.paceEl, "展開");
+  const pre = panel.querySelector("pre");
+  if (!pre) return;
+  const relations = savedPaceRelations(state.parsed.paceEl.textContent, state.parsed.umaMap || {});
+  if (!relations) return;
+  // 既存の印ボタンと談話を保持したまま、旧隊列の直前に読み方を挿入する。
+  for (const node of pre.childNodes) {
+    if (node.nodeType === Node.TEXT_NODE && node.textContent.includes("◆想定隊列順")) {
+      node.textContent = node.textContent.replace("◆想定隊列順", `◆序盤の位置取り（保存時の隊列と枠順から推定）\n${relations}\n\n◆想定隊列順`);
+      break;
+    }
+  }
+}
+
 function renderAllPanels() {
   renderEval();
-  renderSection(els.panelPace, state.parsed?.paceEl, "展開");
+  renderPace();
   renderOdds();
   renderSpeed();
   renderSection(els.panelIndex, state.parsed?.indexEl, "相対評価");
