@@ -1,0 +1,134 @@
+"""序盤の役割推定。過去走の位置は最初に記録されたコーナーを使う。"""
+from collections import Counter
+from datetime import date
+from functools import lru_cache
+import json
+from pathlib import Path
+import re
+from statistics import median
+
+
+def first(pas):
+    s = str(pas or '').split('-')[0]
+    return int(s) if s.isdigit() else 0
+
+
+@lru_cache(maxsize=3)
+def profiles(day):
+    import nar_history as n
+    model = n.ConnectionModel(n.get_history(), day, window_days=180)
+    table = {}
+    for run in model.rows:
+        pos = first(run.pas)
+        if not pos or not run.jockey:
+            continue
+        prev = model.history.horse_runs(run.horse, before=run.day, limit=1)
+        last = first(prev[0].pas) if prev else 0
+        if not last:
+            continue
+        counts = table.setdefault(run.jockey, [[0,0,0], [0,0,0]])[int(last <= 2)]
+        counts[0] += 1
+        counts[1] += pos == 1
+        counts[2] += pos >= 4
+    snapshot = Path(__file__).with_name('pace_riders.json')
+    if snapshot.exists() and sum(sum(c[0] for c in v) for v in table.values()) < 3000:
+        saved = json.loads(snapshot.read_text(encoding='utf8'))
+        if 0 <= (day - date.fromisoformat(saved['as_of'])).days <= 60:
+            table = saved['table']
+    totals = [list(map(sum, zip(*(v[i] for v in table.values())))) for i in range(2)]
+    return table, totals
+
+
+def apply_rider_profiles(horses, day):
+    import nar_history as n
+    table, totals = profiles(day)
+    pool = Counter({k: v[0][0]+v[1][0] for k,v in table.items()})
+    for h in horses.values():
+        h.pop('early_rider', None)
+        last = first(((h.get('hist') or [{}])[0] or {}).get('pas'))
+        key = n._resolve_short_name(h.get('jockey') or '', pool)
+        if not last or key not in table:
+            continue
+        i = int(last <= 2)
+        rides, leads, held = table[key][i]
+        if rides < 12:
+            continue
+        total, base, back = totals[i]
+        delta = ((leads - rides*base/total) - .35*(held - rides*back/total))/(rides+35)
+        kind = '前走2番手以内' if i else '前走3番手以下'
+        note = f"{h['jockey']}騎手（南関・{kind}の馬で{rides}走中、先頭{leads}回、4番手以下{held}回）"
+        h['early_rider'] = max(-.65,min(.65,delta*5)), note
+
+
+def intent(comment):
+    for part in reversed(re.split('[。！？]', comment or '')):
+        if re.search('逃げなくても|ハナに行かなくても|他馬を行かせて|逃げない(?!と)|逃げる必要はない|ハナ.{0,6}(こだわら|拘ら|必要は|切ら)ない(?!と)|無理.{0,5}(行かない|行かず|しない|せず)|控え(る|て|たい)|控える競馬|溜め(る|て)|番手.{0,5}(いい|良い|理想|希望)|好位から|差す競馬', part):
+            return -1
+        if re.search('逃げ(たい|てこそ|るしか|が条件|ないとダメ)|ハナ.{0,4}(切りたい|主張する|譲ら|条件|立ちたい|行きたい)|何が何でも.{0,5}(ハナ|逃げ|先手)|先手を取りたい|逃げないと(ダメ|駄目|厳しい)|ハナを切らないと', part):
+            return 1
+    return 0
+
+
+def order_front(runners, horses, comments, patterns, distance):
+    speeds = [p['raw_speed_avg'] for p in runners if p.get('raw_speed_avg',0)>0]
+    typical = median(speeds) if speeds else 0
+    for p in runners:
+        num = p['umaban']
+        horse = horses[num]
+        pattern = (patterns or {}).get(horse.get('uma_id')) or {}
+        plan = intent(comments.get(str(num), comments.get(num,'')))
+        runs = [(first(x.get('pas')), first(x.get('rank'))) for x in p['hist'][:5] if isinstance(x,dict)]
+        runs = [(pos,r) for pos,r in runs if pos]
+        weight = [1/(1+.35*j) for j in range(len(runs))]
+        def rate(test):
+            return sum(w for w,(pos,_) in zip(weight,runs) if test(pos))/(sum(weight)+.45)
+        lead = rate(lambda x:x==1)
+        sit = rate(lambda x:2<=x<=3)
+        wins = sum(pos==1 and 1<=r<=3 for pos,r in runs)
+        places = sum(2<=pos<=3 and 1<=r<=3 for pos,r in runs)
+        fails = sum(pos>1 and r>3 for pos,r in runs)
+        dependent = wins and fails and not any(pos>1 and 1<=r<=3 for pos,r in runs)
+        stalk = places > wins or (pattern.get('番手')=='◯' and pattern.get('逃げ')=='✕')
+        rider, note = horse.get('early_rider',(0,''))
+        speed = p.get('raw_speed_avg') or typical
+        ten = max(-1.4,min(1.4,(speed-typical)*.45))
+        draw = p.get('first_corner_profile') or {}
+        side = .45*bool(draw.get('exact_side_leads'))+.35*(draw.get('front2_rate') or 0)
+        change = max(-.8,min(.8,(distance-(p.get('last_dist') or distance))/400))
+        base = ten + side + change + rider - .50*min(p['est_pos'],9)
+        # 先頭で好走した裏付けを優先。近走の逃げ回数だけで決めない。
+        proof = .45*min(wins,2) - .45*(not wins and lead>.45)
+        score = base + proof + lead*4 + sit*.85 + .65*bool(dependent) - .85*stalk + 2.4*plan
+        p['front_score'] = score
+        p['second_score'] = base + lead*2.2 + sit*2.0 + .25*stalk + .15*plan
+        p['press'] = plan>0 or (plan==0 and (lead>=.42 or dependent and lead>=.22) and not stalk)
+        p['stalk'] = plan<0 or (plan==0 and stalk)
+        facts = [f"先頭{sum(pos==1 for pos,_ in runs)}/{len(runs)}走", f"3着内は先頭から{wins}回・2〜3番手から{places}回"]
+        if dependent:
+            facts.append(f"先頭以外で{fails}回が4着以下")
+        if plan:
+            facts.append('談話は先手を希望' if plan>0 else '談話は控える余地あり')
+        if p.get('raw_speed_avg'):
+            facts.append(f"推定テン代表値{speed:.1f}km/h")
+        p['front_reason'] = '／'.join(facts)
+        p['rider_note'] = note
+    lead = max(runners,key=lambda p:p['front_score'])
+    runners.remove(lead)
+    rival = max(runners,key=lambda p:p['front_score'],default=None)
+    if runners:
+        second = max(runners,key=lambda p:p['second_score'])
+        runners.remove(second)
+        runners.insert(0,second)
+    runners.insert(0,lead)
+    lead['solo_column'] = True
+    contenders = [p for p in runners if p['press'] and lead['front_score']-p['front_score'] <= 3.2]
+    if len(contenders)>=2:
+        pace = 'ハイペース'
+        why = '・'.join(chr(0x245f+int(p['umaban'])) for p in contenders)+'が先手を主張し、序盤から競る想定。'
+    elif not contenders and sum(p['est_pos']<=3.5 for p in runners)<=2:
+        pace,why = 'スローペース','先手を強く主張する馬が少なく、序盤は落ち着く想定。'
+    elif contenders and any(p is not lead and not p['stalk'] and lead['front_score']-p['front_score']<1.5 for p in runners):
+        pace,why = 'やや速いペース','先手を取れる馬が接近。並びかければ序盤が速まる想定。'
+    else:
+        pace,why = 'ミドルペース','主張が重なりにくく、早めに隊列が決まる想定。'
+    return pace,why,rival

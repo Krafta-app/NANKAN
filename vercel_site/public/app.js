@@ -969,13 +969,14 @@ function renderOdds() {
       const tan = h.tanshou != null ? `${h.tanshou.toFixed(1)}` : "－";
       const nin = h.ninki ? `${h.ninki}` : "－";
       const hot = h.tanshou != null && h.tanshou < 10 ? " odds-fav" : "";
+      const gap = ["S", "A"].includes(h.tier) && h.ninki >= 4 && h.tanshou > 0;
       const tierChip = h.tier
         ? `<span class="odds-tier tier-${tierClass(h.tier)}">${escapeHtml(h.tier)}</span>`
         : "";
       return `<tr class="${hot.trim()}">
         <td class="odds-uma">${escapeHtml(String(h.umaban))}</td>
         <td class="odds-name"><span class="odds-name-txt">${escapeHtml(h.name || "")}</span>${tierChip}</td>
-        <td class="odds-tan">${escapeHtml(tan)}</td>
+        <td class="odds-tan"${gap ? ' style="background:#ffedbc;color:#653900"' : ""}>${escapeHtml(tan)}${gap ? '<small style="display:block;font-size:10px">評価差</small>' : ""}</td>
         <td class="odds-nin">${escapeHtml(nin)}<span class="odds-nin-suffix">人気</span></td>
         <td class="odds-fuku">${escapeHtml(h.fukushou || "－")}</td>
       </tr>`;
@@ -989,6 +990,7 @@ function renderOdds() {
         <strong>単勝・複勝オッズ</strong>
         <span class="odds-meta">${fetched ? `${escapeHtml(fetched)} 時点` : ""}<button class="odds-refresh" type="button" id="oddsRefreshBtn" title="オッズ再取得">↻</button></span>
       </div>
+      <div style="font-size:12px;line-height:1.5;padding:6px 10px">黄色の「評価差」はS・A評価で単勝4番人気以下。回収率や的中を保証する印ではありません。</div>
       <table class="odds-table">
         <thead><tr>
           <th class="odds-sortable${umaSort}" data-sort="umaban" role="button" tabindex="0" title="馬番順に並び替え">馬番${umaSort ? " ▲" : ""}</th>

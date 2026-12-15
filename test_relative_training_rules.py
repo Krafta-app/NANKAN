@@ -89,7 +89,10 @@ class PacePositionTests(unittest.TestCase):
 
         horses["5"]["jockey"] = "前走騎手"
         text, _, _ = kb.predict_pace_python(horses, {}, "川崎1400m")
-        self.assertIn("②内馬の外に並びかける候補", text)
+        # 乗り替わりがなくても番手からの好走が続いていれば控える。
+        self.assertIn("②内馬の外から、一歩控えて追走", text)
+        self.assertIn("番手候補は⑤", text)
+        self.assertIn("◆隊列図（内から外） 2 5", text)
         text, _, _ = kb.predict_pace_python(horses, {}, "川崎1400m",
                                             {"外馬": {"番手": "◯", "逃げ": "✕"}})
         self.assertIn("一歩控えて追走", text)
@@ -771,6 +774,39 @@ class AbilityAllocationTests(unittest.TestCase):
         self.assertEqual(vals, [0.5, 0.5])
         vals = nar_bridge.normalize_in_race([10.0, None, 0.0], cap=6.0)
         self.assertEqual(vals, [1.0, 0.5, 0.0])
+
+
+
+class EarlyRoleTests(unittest.TestCase):
+    def test_intent(self):
+        for msg in ("ハナにこだわらない", "逃げなくてもいい", "逃げたいが、番手でもいい", "控えて運ぶ"):
+            self.assertEqual(kb.intent(msg), -1)
+        for msg in ("逃げないと厳しい", "ハナを切りたい", "何が何でも先手"):
+            self.assertEqual(kb.intent(msg), 1)
+        self.assertEqual(kb.intent("前走は逃げて失速した"), 0)
+
+    def test_success_by_position_and_pressure(self):
+        def make(name, seq):
+            return dict(name=name, hist=[dict(pas=str(pos),rank=rank,dist=1400) for pos,rank in seq])
+        horses = {"1":make("先手必須", [(1,1),(1,2),(3,9),(4,8)]),
+                  "2":make("追走型", [(2,1),(2,2),(1,7),(2,3)])}
+        text, _, _ = kb.predict_pace_python(horses, {}, "川崎1400m")
+        self.assertIn("ハナ候補は①先手必須", text)
+        self.assertIn("番手候補は②追走型", text)
+        self.assertNotIn("ペース予想：H", text)
+        changed, _, _ = kb.predict_pace_python(horses, {"1":"控える", "2":"ハナを切りたい"}, "川崎1400m")
+        self.assertIn("ハナ候補は②追走型", changed)
+
+    def test_rider_adjustment_uses_previous_position_and_sample_size(self):
+        from unittest.mock import patch
+        from pace_intent import apply_rider_profiles
+        from datetime import date
+        data = {"騎手甲":[[11,0,10],[40,24,3]]}
+        horses = {n:dict(jockey="騎手甲",hist=[dict(pas=n)]) for n in ("1","5")}
+        with patch("pace_intent.profiles", return_value=(data, [[100,10,70],[100,30,40]])):
+            apply_rider_profiles(horses,date(2026,12,16))
+        self.assertGreater(horses["1"]["early_rider"][0],0)
+        self.assertNotIn("early_rider", horses["5"])
 
 
 if __name__ == "__main__":

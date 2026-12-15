@@ -301,7 +301,10 @@ def _collect_sources() -> Dict[str, Dict[str, Tuple[Path, str]]]:
                 if not kind:
                     continue
                 m = re.search(r"(\d{6})", Path(member).name)
-                if m:
+                # 日次ZIPを月次の代替にすると、当月の過去分がすべて消える。
+                if path.parent.name == "daily":
+                    offer("daily:" + path.stem, kind, path, member, mtime)
+                elif m:
                     offer(m.group(1), kind, path, member, mtime)
         else:
             low = path.name.lower()
@@ -401,6 +404,7 @@ def _build(located: Mapping[str, Mapping[str, Tuple[Path, str]]],
     races: Dict[Tuple[str, date, int], RaceRow] = {}
     runs: Dict[Tuple[str, date, int, int], RunRow] = {}
 
+    completed_races = set()
     for month in sorted(located):
         blob = located[month]
         for row in _read_csv_rows(_load_bytes(blob.get("racelist"))):
@@ -420,6 +424,8 @@ def _build(located: Mapping[str, Mapping[str, Tuple[Path, str]]],
                     continue
                 for umaban, pos in parse_corner_order(order).items():
                     corner.setdefault(umaban, []).append(pos)
+            if month.startswith("daily:") and (place, day, rno) in completed_races:
+                continue
             races[(place, day, rno)] = RaceRow(
                 place=place, day=day, rno=rno,
                 dist=_to_int(row.get("距離"), 0) or 0,
@@ -447,6 +453,11 @@ def _build(located: Mapping[str, Mapping[str, Tuple[Path, str]]],
                 continue
             race = races.get((place, day, rno))
             pas_list = race.corner_positions.get(umaban, []) if race else []
+            old = runs.get((place, day, rno, umaban))
+            if month.startswith("daily:") and old and old.rank:
+                continue  # 月次の確定成績を日次の速報で上書きしない
+            if _to_int(row.get("着順")):
+                completed_races.add((place, day, rno))
             runs[(place, day, rno, umaban)] = RunRow(
                 place=place, day=day, rno=rno, umaban=umaban,
                 waku=_to_int(row.get("枠番"), 0) or 0,

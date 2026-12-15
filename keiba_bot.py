@@ -2908,7 +2908,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261215_mixed_pace"
+SCORE_POLICY_VERSION = "v20261216_early_roles2"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -9316,11 +9316,15 @@ def _corner_order_from_history(runners, course, distance, field_size):
     return runners[:2] + [horse for _, horse in sorted(enumerate(runners[2:], 2), key=position)]
 
 
+from pace_intent import apply_rider_profiles, intent, order_front
+
+
 def _corner_columns(runners):
     """近い位置の馬を同じ列に並べ、列内は内側から馬番順に記録する。"""
     groups = []
     for horse in runners:
-        if not groups or abs(horse["est_pos"] - groups[-1][0]["est_pos"]) > 1:
+        if (not groups or groups[-1][0].get("solo_column") or len(groups[-1]) >= 3
+                or abs(horse["est_pos"] - groups[-1][0]["est_pos"]) > 1):
             groups.append([])
         groups[-1].append(horse)
     return " ".join(",".join(str(h["umaban"]) for h in sorted(group, key=lambda h: int(h["umaban"])))
@@ -9335,11 +9339,20 @@ def _formation_figure(pace_text):
     groups = [group.split(",") for group in match[1].split()]
     leader = re.search(r"ハナ候補は([①-⑳])", pace_text)
     lead = str(ord(leader[1]) - 0x245f) if leader else ""
+    second = re.search(r"番手候補は([①-⑳])", pace_text)
+    pace_match = re.search(r"ペース予想：([SMH~]+)", pace_text)
+    summary = "ハナ " + leader[1] if leader else ""
+    if second:
+        summary += "　番手 " + second[1]
+    if pace_match:
+        summary += "　ペース " + pace_match[1]
     columns = []
     for group in groups:
         circles = []
         for num in group:
             color = "background:#b93824;color:white;border-color:#912c1c" if num == lead else "background:#fff;color:#20372d;border-color:#52685b"
+            if second and num == str(ord(second[1])-0x245f):
+                color = "background:#17558a;color:white;border-color:#164366"
             circles.append(f'<span class="pace-runner" data-number="{num}" style="display:grid;place-items:center;box-sizing:border-box;border:1.5px solid;border-radius:50%;width:clamp(24px,6vw,34px);height:clamp(24px,6vw,34px);font:bold 16px/1 system-ui;{color}">{num}</span>')
         columns.append('<div style="display:flex;flex-direction:column-reverse;gap:3px">' + "".join(circles) + "</div>")
     unknown = re.findall(r"^([①-⑳])[^\n]*?序盤の通過順がなく、位置取りは保留。", pace_text, re.M)
@@ -9347,9 +9360,10 @@ def _formation_figure(pace_text):
     figure = (
         '<figure class="corner-formation" style="margin:0 0 12px;padding:12px;background:#f4f7f2;color:#193f32;border:1px solid #cfdbd2;border-radius:10px">'
         '<figcaption style="font-weight:700">最初のコーナーの想定隊列</figcaption>'
+        f'<div style="font-weight:700;margin-top:6px">{summary}</div>'
         '<div style="font-size:12px;margin:5px 0">← 進行方向　｜　外側</div>'
         '<div style="overflow-x:auto"><div style="display:flex;gap:5px;align-items:flex-end;min-width:max-content;padding:8px 5px 4px;background:#e2eee0;border-bottom:4px double #709681">'
-        + "".join(columns) + '</div></div><small>内ラチ側　● 赤はハナ候補'
+        + "".join(columns) + '</div></div><small>内ラチ側　赤はハナ・青は番手'
         + html_lib.escape(missing) + '</small></figure>'
     )
     return figure, pace_text[:match.start()] + pace_text[match.end():].lstrip("\n")
@@ -9375,7 +9389,7 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
         last = horse.get("prev_jockey") or (runs[0].get("jockey") if runs else "")
         switched = bool(last and rider and last != rider)
         same = [pos for h, pos in corners if switched and h.get("jockey") == rider]
-        stalk = (p.get("lead_reluctant_comment") or
+        stalk = (p.get("stalk") or p.get("lead_reluctant_comment") or
                  (not p.get("strong_lead_intent") and
                   (pattern.get("番手") == "◯" and pattern.get("逃げ") == "✕"
                    or len(same) >= 2 and all(2 <= pos <= 4 for pos in same))))
@@ -9389,8 +9403,10 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
             outer = int(number) > int(previous["umaban"])
             if near and outer and stalk:
                 sentence = f"{label}は{anchor}の外から、一歩控えて追走する想定。"
-            elif near and stalk:
+            elif near and stalk and previous.get("solo_column"):
                 sentence = f"{label}は{anchor}を先に行かせ、内の番手を狙う想定。"
+            elif near and stalk:
+                sentence = f"{label}は{anchor}の内で控えて追走する想定。"
             elif near and outer:
                 sentence = f"{label}は外枠側から{anchor}の外に並びかける候補。"
             elif near and p.get("kickback_intolerant"):
@@ -9402,6 +9418,8 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
 
         facts = [f"直近の通過順がある{len(corners)}走の最初の位置は"
                  + "・".join(str(pos) for _, pos in corners) + "番手"]
+        if p.get("rider_note"):
+            facts.append(p["rider_note"])
         if p.get("central_adjustment", 0) > 0:
             facts.append("中央所属のため交流戦でやや前に補正")
         placed = next(((pos, h["rank"]) for h, pos in corners
@@ -9470,17 +9488,15 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         has_lead_top2_record = False
         has_outsider_lead_top3_record = False
         lead_intent_comment = bool(re.search(r'(ハナ|逃げ|先手|先行|前々|前目|前で|積極|自分の形)', danwa))
-        lead_reluctant_comment = bool(re.search(r'(ハナ.*こだわらない|控える|溜める|番手.*(いい|競馬)|中団)', danwa))
+        lead_reluctant_comment = intent(danwa) < 0
+        lead_intent_comment = lead_intent_comment and not lead_reluctant_comment
         # 揉まれたくない/包まれ嫌い → 内枠なら隊列を下げる、ハナ候補から外す。
         dislikes_squeeze = bool(re.search(
             r'(揉ま|包ま|内.{0,3}(苦|弱|ダメ|向かな|不向|嫌)|外.{0,3}(出|回|の方|欲)|砂.{0,3}(被.{0,3}(嫌|苦|ダメ))|もまれ|外々)',
             danwa
         ))
         # 強い逃げ意志 → 隊列を一段押し上げ、ハナ争いを優先。
-        strong_lead_intent = bool(re.search(
-            r'(逃げ.{0,3}たい|ハナ.{0,3}(切|主張|立|行きた|欲し)|単騎|自分の形|どうしても.{0,3}前)',
-            danwa
-        ))
+        strong_lead_intent = intent(danwa) > 0
         last_dist = None
         is_distance_extension = False
         kickback_intolerant = False  # 砂被り耐性(下のdigitブロックで確定。先に初期化して全馬で参照可に)
@@ -9582,8 +9598,8 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         comment_mod = 0.0
         if danwa:
             if re.search(r'(前走|前回).*(逃げ|前).*(苦し|厳し|バテ|甘く)', danwa): comment_mod += 1.0
-            if re.search(r'(ハナ.*こだわらない|控える|溜める|番手.(いい|競馬)|中団)', danwa): comment_mod += 2.0
-            if re.search(r'(ハナ.(切|行|主張|立)|前.(行け|つけ|行きた))', danwa): comment_mod -= 2.0
+            if lead_reluctant_comment: comment_mod += 2.0
+            elif strong_lead_intent: comment_mod -= 2.0
 
         est_pos += comment_mod
         
@@ -9694,8 +9710,6 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             "kickback_intolerant": kickback_intolerant,
             "today_side": today_side,
             "first_corner_profile": first_corner_profile,
-            "hana_acquisition_score": None,
-            "hana_profile_note": "",
             "danwa_mark": danwa_mark,
             "chokyo_front_adjust": is_chokyo_front,
         })
@@ -9748,7 +9762,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         today_side = _draw_side(field_size_today, umaban_int)  # 今回が内/外
         
         danwa = danwa_data.get(str(p["umaban"]), danwa_data.get(p["umaban"], ""))
-        must_lead = bool(re.search(r'(ハナ.*絶対|逃げ.*条件|ハナを切|自分の形|単騎)', danwa)) or p.get("strong_lead_intent", False)
+        must_lead = p["strong_lead_intent"]
         can_sit_second = bool(re.search(r'(番手.*(いい|競馬|我慢)|控える|溜める|砂を被.*慣れ)', danwa))
         distance_extension = bool(p.get("is_distance_extension"))
         dislikes_squeeze = bool(p.get("dislikes_squeeze"))
@@ -9955,97 +9969,6 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                 if pred is not None:
                     pred["hana_tiebreak_bonus"] = tiebreak
 
-    # テンの絶対速度だけでなく、今回と同じ内/外側での1コーナー位置を統合。
-    # 逃げ未経験馬は、単に内枠だからという理由でハナ候補に格上げしない。
-    hana_winner_umaban = None
-    if _PACE_FIRST_CORNER_DRAW:
-        speed_by_umaban = {str(sd["umaban"]): sd for sd in valid_speed_items}
-        hana_candidates = []
-        for p in predictions:
-            sd = speed_by_umaban.get(str(p["umaban"]))
-            if not sd:
-                continue
-            profile = p.get("first_corner_profile") or {}
-            lead_capable = bool(
-                p.get("has_lead_exp")
-                or p.get("strong_lead_intent")
-                or sd.get("must_lead")
-            )
-            if not lead_capable:
-                continue
-            if p.get("est_pos", 99) > 3.5 and not profile.get("exact_side_leads"):
-                continue
-            hana_candidates.append((p, sd, profile))
-
-        max_candidate_speed = max(
-            (sd.get("speed", -1) for _, sd, _ in hana_candidates), default=-1
-        )
-        for p, sd, profile in hana_candidates:
-            speed = float(sd.get("speed", 0) or 0)
-            avg_first = profile.get("avg_first_pos")
-            lead_rate = float(profile.get("lead_rate", 0) or 0)
-            front2_rate = float(profile.get("front2_rate", 0) or 0)
-            side = p.get("today_side")
-
-            pos_bonus = max(0.0, min(3.0, 4.0 - float(avg_first))) if avg_first is not None else 0.0
-            corner_bonus = pos_bonus + lead_rate * 3.0 + front2_rate * 1.5
-
-            # 内は「逃げ経験があり、最速馬から0.6秒以内」の馬だけコースを守る加点。
-            # 外は一律加点せず、同場同距離で外から1C先頭を取った実績だけ強く評価。
-            tactical_bonus = 0.0
-            speed_time = 720.0 / speed if speed > 0 else 99.0
-            best_time = 720.0 / max_candidate_speed if max_candidate_speed > 0 else speed_time
-            time_gap = speed_time - best_time
-            if (
-                side == "内"
-                and p.get("has_lead_exp")
-                and time_gap <= 0.6
-                and front2_rate >= 0.35
-            ):
-                tactical_bonus += 4.0
-            exact_side_leads = int(profile.get("exact_side_leads", 0) or 0)
-            if exact_side_leads:
-                tactical_bonus += 5.0 if side == "外" else 2.0
-            elif profile.get("exact_any_leads"):
-                tactical_bonus += 0.8
-
-            intent_bonus = 0.0
-            if p.get("has_lead_good_record"):
-                intent_bonus += 1.5
-            elif p.get("has_lead_exp"):
-                intent_bonus += 0.8
-            if p.get("strong_lead_intent"):
-                intent_bonus += 1.5
-            if sd.get("must_lead"):
-                intent_bonus += 0.8
-            if sd.get("can_sit_second") and not sd.get("must_lead"):
-                intent_bonus -= 0.8
-
-            hana_score = speed + corner_bonus + tactical_bonus + intent_bonus
-            p["hana_acquisition_score"] = round(hana_score, 2)
-            sd["hana_acquisition_score"] = round(hana_score, 2)
-            side_label = side or "枠不明"
-            if avg_first is not None:
-                note = (
-                    f"1C{side_label}:平均{avg_first:.1f}番手/"
-                    f"先頭{lead_rate * 100:.0f}%({int(profile.get('side_count', 0) or 0)}走)"
-                )
-                if exact_side_leads:
-                    note += f"/同場同距離ハナ{exact_side_leads}走"
-                p["hana_profile_note"] = note
-                sd["hana_profile_note"] = note
-
-        scored_hana_candidates = [
-            p for p, _, _ in hana_candidates
-            if p.get("hana_acquisition_score") is not None
-        ]
-        if scored_hana_candidates:
-            hana_winner = max(
-                scored_hana_candidates,
-                key=lambda p: (p["hana_acquisition_score"], -float(p.get("est_pos", 99))),
-            )
-            hana_winner_umaban = str(hana_winner["umaban"])
-
     speed_data_list.sort(key=lambda x: x.get("speed", -1), reverse=True)
     
     speeds_log = []
@@ -10057,10 +9980,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             max_time = 720 / max_s if max_s > 0 else 0
             bucket = sd.get('draw_bucket_note', '')
             bucket_txt = f" [{bucket}]" if bucket else ""
-            hana_note = sd.get("hana_profile_note", "")
-            hana_score = sd.get("hana_acquisition_score")
-            hana_txt = f" / {hana_note} / ハナ指数{hana_score:.1f}" if hana_note and hana_score is not None else ""
-            text = f"{_circled_num(sd['umaban'])}{sd['name']}{star}: 補正後の最速推定{max_s:.1f}km/h（200m換算{max_time:.1f}秒）※{max_info}{bucket_txt}{sd.get('pace_note', '')}{hana_txt}"
+            text = f"{_circled_num(sd['umaban'])}{sd['name']}{star}: 補正後の最速推定{max_s:.1f}km/h（200m換算{max_time:.1f}秒）※{max_info}{bucket_txt}{sd.get('pace_note', '')}"
         else:
             text = f"{_circled_num(sd['umaban'])}{sd['name']}{star}: テン速度なし(位置)"
         speeds_log.append(text)
@@ -10079,82 +9999,20 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         return (band, -(speed + lead_bonus + tie_bonus), x["est_pos"] - min(0.5, tie_bonus * 0.2))
 
     predictions.sort(key=final_sort_key)
-    if hana_winner_umaban is not None:
-        predictions.sort(key=lambda p: 0 if str(p["umaban"]) == hana_winner_umaban else 1)
-
-    escape_count = sum(1 for p in predictions if p["est_pos"] <= 2.0)
-    senkou_count = sum(1 for p in predictions if p["est_pos"] <= 3.5)
-
-    if _PACE_REFINE:
-        # 「本当に逃げる馬」=見かけ上前(est_pos<=2)かつ逃げ経験あり。逃げ経験の無い馬は
-        # 折り合い等のリスクで実際にはハナを取りに行かない(3番手の馬が逃げる事は稀)。
-        committed_leaders = sum(1 for p in predictions if p["est_pos"] <= 2.0 and p.get("has_lead_exp"))
-        # まくり質=中盤(3-4角)で先頭進出するタイプ。複数いるとペースが上がる(加圧)。
-        pace_raisers = sum(1 for p in predictions if p.get("has_makuri"))
-        pressure = committed_leaders + 0.5 * min(pace_raisers, 2)
-
-        # 騎手×役割: ペースは番手の馬・騎手が作る。前(est_pos<=3.5)の馬の騎手Pで増減。
-        if _PACE_JOCKEY and not _is_jra_exchange_race(horses_data):
-            def _jp(p):
-                m = re.search(r'P:(\d+)', str(horses_data.get(p["umaban"], {}).get("power", "")))
-                return int(m.group(1)) if m else None
-            front = [p for p in predictions if p["est_pos"] <= 3.5]
-            low_front = sum(1 for p in front if (_jp(p) is not None and _jp(p) <= _PACE_JP_LOW))
-            # 上手い騎手の番手(絶対に逃げる馬以外)は流れを壊さない=沈静。
-            high_calm = sum(1 for p in front
-                            if (_jp(p) is not None and _jp(p) >= _PACE_JP_HIGH)
-                            and not (p["est_pos"] <= 2.0 and p.get("has_lead_exp")))
-            if low_front >= 2:           # 下手同士が前で競る=煽り
-                pressure += 0.5
-            pressure -= 0.4 * min(high_calm, 2)
-            pressure = max(0.0, pressure)
-
-        # pressure を主軸にS/M/M~H/Hを決定(騎手の沈静/煽りが境界を動かせるように)。
-        # 1000m以下は基本的に前が強い。逃げ馬が大量(committed>=4)の超ハイペース時だけHにする。
-        # (まくり質や下手騎手の煽りで pressure が上がってもスプリントは前が止まりにくいので除外)
-        is_sprint = curr_dist <= 1000
-        sprint_super_high = committed_leaders >= 4
-        if (committed_leaders >= 2 or pressure >= 2.5) and (not is_sprint or sprint_super_high):
-            pace = "ハイペース"
-            explanation = "先行勢の競り合いや中盤からの進出で、流れが速まる想定。先行勢が脚を使えば差し馬に出番。"
-        elif committed_leaders == 0 and senkou_count <= 1 and pace_raisers == 0 and pressure < 1.0:
-            pace = "スローペース"
-            explanation = "先手を強く主張する候補が少なく、序盤は落ち着く想定。前残りに注意。"
-        elif pressure >= 1.5 or (committed_leaders >= 1 and (committed_leaders + min(pace_raisers, 2)) >= 2):
-            pace = "やや速いペース"
-            explanation = "逃げ馬に加え番手・まくり勢が競りかけ、先行争いが予想される。中団からの好位差しが有効。"
-        else:
-            pace = "ミドルペース"
-            explanation = "逃げ経験馬がすんなり隊列を先導し、淀みのない平均的なペースで流れると予想される。"
-        # 1000m以下は超ハイペース以外は前残り想定。やや速い(M~H)もミドル(前残り)へ寄せる。
-        if is_sprint and not sprint_super_high and pace == "やや速いペース":
-            pace = "ミドルペース"
-            explanation = "1000m以下で逃げ大量とまではいかず前が止まりにくい。先行有利・前残りに注意。"
-    elif escape_count >= 3:
-        pace = "ハイペース"
-        explanation = "逃げ・先行意欲の高い馬が複数おり、序盤から激しいポジション争いが予想されるため、差し馬の台頭に注意。"
-    elif escape_count == 0 and senkou_count <= 1:
-        pace = "スローペース"
-        explanation = "明確にハナを主張する馬がおらず、押し出されるように隊列が落ち着く可能性が高い。前残りの展開に注意。"
-    elif escape_count >= 2:
-        pace = "やや速いペース"
-        explanation = "逃げたい馬が複数おり、先行争いが予想される。中団からの好位差しが有効になる可能性。"
-    else:
-        pace = "ミドルペース"
-        explanation = "ハナ候補がすんなり隊列を先導し、淀みのない平均的なペースで流れると予想される。"
-
     with_corners = [p for p in predictions if p["has_corner_data"]]
+    pace, explanation, rival = order_front(with_corners, horses_data, danwa_data, horse_patterns, curr_dist)
+    hana_winner_umaban = str(with_corners[0]["umaban"])
     with_corners = _corner_order_from_history(with_corners, current_place, curr_dist, len(predictions))
     def horse_label(h):
         return f"{_circled_num(h['umaban'])}{h['name']}"
 
-    front_notes = [f"ハナ候補は{horse_label(with_corners[0])}。"]
+    leader = with_corners[0]
+    front_notes = [f"ハナ候補は{horse_label(leader)}。\n{leader['front_reason']}。"]
     if len(with_corners) >= 2:
         second = with_corners[1]
-        if len(with_corners) >= 3 and abs(second["est_pos"] - with_corners[2]["est_pos"]) <= 1:
-            front_notes.append(f"番手争いは{horse_label(second)}と{horse_label(with_corners[2])}。")
-        else:
-            front_notes.append(f"番手候補は{horse_label(second)}。")
+        front_notes.append(f"\n番手候補は{horse_label(second)}。\n{second['front_reason']}。")
+        if leader["front_score"] - rival["front_score"] < 1:
+            front_notes.append(f"\n先手は僅差。出脚次第で{horse_label(rival)}がハナ。")
     unknown = [horse_label(p) for p in predictions if not p["has_corner_data"]]
     if unknown:
         front_notes.append(f"{'、'.join(unknown)}は通過順不足で候補比較の対象外。")
@@ -10182,8 +10040,8 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     pos_groups = {"逃げ": [], "先行": [], "中団": [], "後方": []}
     for p in with_corners:
         ep = p["est_pos"]
-        if ep <= 1.5: pos_groups["逃げ"].append(_candidate_text(p, with_stable_note=True))
-        elif ep <= 3.5: pos_groups["先行"].append(_candidate_text(p, with_stable_note=True))
+        if p is leader: pos_groups["逃げ"].append(_candidate_text(p, with_stable_note=True))
+        elif p is with_corners[1] or ep <= 3.5: pos_groups["先行"].append(_candidate_text(p, with_stable_note=True))
         elif ep <= 6.0: pos_groups["中団"].append(_candidate_text(p))
         else: pos_groups["後方"].append(_candidate_text(p))
     
@@ -10211,7 +10069,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     
     # 展開加点①: S/Mペース(前残り想定)の時だけ、前5頭以内(est_pos上位5頭)に+5。
     pace_bonus_map = {}
-    ordered_predictions = sorted((p for p in predictions if p["has_corner_data"]), key=lambda x: x["est_pos"])
+    ordered_predictions = with_corners
     if _PACE_POS_BONUS and pace in ("スローペース", "ミドルペース"):
         for p in ordered_predictions[:5]:
             pace_bonus_map[str(p["umaban"])] = _PACE_POS_BONUS_PTS
@@ -11233,6 +11091,14 @@ def _cleanup_old_cache(days=7):
 
 
 def run_races_iter(year, month, day, place_code, target_races, mode="dify", manual_kai_nichi=None, bypass_cache=False, **kwargs):
+    if nar_bridge is not None and nar_bridge.enabled() and os.getenv("NANKAN_CSV_REFRESH", "1") != "0":
+        try:
+            import nar_refresh
+            message = nar_refresh.refresh()
+        except Exception as exc:
+            message = f"⚠ NAR成績CSV更新失敗。既存データで続行: {exc}"
+        print(message)
+        yield {"type": "status", "data": message}
     resources = load_resources()
 
     # 生成のたびに7日より前の古いローカルcacheを掃除（Supabaseにあるのでローカルは短期のみ）。
@@ -11448,6 +11314,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                 full_prompt = header + "\n\n" + "\n\n".join(horse_texts)
 
                 # 出走各馬の好走パターン(ユーザーメモ)を取得（採点±5と展開の小表示に使用）
+                apply_rider_profiles(nk_data["horses"], datetime(int(year), int(month), int(day)).date())
                 horse_patterns = _fetch_horse_patterns(nk_data["horses"])
 
                 if mode == "raw":
