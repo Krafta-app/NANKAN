@@ -2096,13 +2096,11 @@ _PACE_REFINE = True
 _PACE_JOCKEY = True
 _PACE_JP_HIGH = 7   # これ以上を上手い騎手(番手で沈静)
 _PACE_JP_LOW = 3    # これ以下を下手な騎手(前で煽り)
-# ペース加点: S/Mペース(前残り想定)では想定隊列の前5頭に+5点。
-_PACE_POS_BONUS = True
-_PACE_POS_BONUS_PTS = 5
+
 
 # 競馬場×距離の逃げ・先行馬勝率。想定隊列の前30%(小数点以下切り捨て、最低1頭)に
 # 勝率50%以上=+7、45%以上=+6、40%以上=+5、35%以上=+4、35%未満=+3を加える。
-# 既存のS/Mペース前5頭+5とは重複させ、コース固有の前有利はH/M~Hでも残す。
+# ペース判定による前５頭の一律加点は行わず、コース特性と逃げ実績のみを使う。
 _COURSE_FRONT_WIN_RATES = {
     ("浦和", 800, ""): 57.0,
     ("浦和", 1300, ""): 47.5,
@@ -2908,7 +2906,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261216_early_roles2"
+SCORE_POLICY_VERSION = "v20261216_course_lead"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -7476,7 +7474,7 @@ def _deterministic_total(sc):
     if ability_allocation_enabled() and sc.get("score_ability") is not None:
         s2 = 0
         s5 = int(sc.get("score_ability", 0) or 0)
-    sp = int(sc.get("score_pace", 0) or 0)   # ⑦展開加点(ペース加点＋競馬場×距離の前有利加点)
+    sp = int(sc.get("score_pace", 0) or 0)   # ⑦展開加点(コース別先行加点＋逃げ実績加点)
     spt = int(sc.get("score_pattern", 0) or 0)  # 好走パターン(ユーザーメモ)による±5
     sct = int(sc.get("score_chokyo_top", 0) or 0)  # 全体＋レース内の調教順位加点（合計最大8）
     return s2 + s3 + s4 + s5 + s6 + sp + spt + sct
@@ -10067,14 +10065,10 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         tenkai_text += f"◆先手候補の推定テン速度（レースの序盤ラップと通過順から換算）\n"
         tenkai_text += "\n".join(speeds_log) + "\n"
     
-    # 展開加点①: S/Mペース(前残り想定)の時だけ、前5頭以内(est_pos上位5頭)に+5。
     pace_bonus_map = {}
     ordered_predictions = with_corners
-    if _PACE_POS_BONUS and pace in ("スローペース", "ミドルペース"):
-        for p in ordered_predictions[:5]:
-            pace_bonus_map[str(p["umaban"])] = _PACE_POS_BONUS_PTS
 
-    # 展開加点②: 競馬場×距離の逃げ先行勝率に応じ、ペースを問わず想定隊列の前30%に+3〜7。
+    # 展開加点①: 競馬場×距離の逃げ先行勝率に応じ、ペースを問わず想定隊列の前30%に+3〜7。
     front_rate, front_bonus = _course_front_bonus(current_distance_str, curr_dist)
     if front_bonus and ordered_predictions:
         front_count = min(len(ordered_predictions), max(1, int(len(predictions) * 0.30)))
@@ -10086,7 +10080,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             f"（逃げ先行勝率{front_rate:.1f}%）\n"
         )
 
-    # 展開加点③: 今回ハナと判定した馬に、逃げて2着以内の実績、または
+    # 展開加点②: 今回ハナと判定した馬に、逃げて2着以内の実績、または
     # 4人気以下で逃げて3着以内の実績があれば、ペースを問わず+2。
     # 逃げ未経験馬や「ハナ候補の2番手」には付けない。
     if hana_winner_umaban is not None:
@@ -11422,7 +11416,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                     is_newcomer=is_newcomer, speed_as_of=target_race_date,
                 )
 
-                # 展開加点(⑦): S/Mの前5頭+5と、競馬場×距離別の前30%+3〜7を合計へ加算。
+                # 展開加点(⑦): 競馬場×距離別の前30%と、ハナ候補の逃げ実績を評価。
                 for _u, _b in (pace_bonus_map or {}).items():
                     if str(_u) in scored_data:
                         scored_data[str(_u)]["score_pace"] = _b

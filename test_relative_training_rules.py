@@ -778,6 +778,15 @@ class AbilityAllocationTests(unittest.TestCase):
 
 
 class EarlyRoleTests(unittest.TestCase):
+    def test_slow_pace_does_not_stack_a_flat_front_bonus(self):
+        from unittest.mock import patch
+        horses = {str(i): dict(name=f"馬{i}", hist=[dict(pas="5-5",rank=5,dist=1400)])
+                  for i in range(1, 11)}
+        with patch.object(kb, "_course_front_bonus", return_value=(43.0, 5)):
+            text, _, bonus = kb.predict_pace_python(horses, {}, "川崎1400m")
+        self.assertIn("ペース予想：S", text)
+        self.assertEqual(sorted(bonus.values()), [5, 5, 5])
+
     def test_intent(self):
         for msg in ("ハナにこだわらない", "逃げなくてもいい", "逃げたいが、番手でもいい", "控えて運ぶ"):
             self.assertEqual(kb.intent(msg), -1)
