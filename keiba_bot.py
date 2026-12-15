@@ -2908,7 +2908,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261215_corner_map"
+SCORE_POLICY_VERSION = "v20261215_mixed_pace"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -3599,6 +3599,7 @@ def _rebuild_race_with_chokyo(p, red_here, rank_here=None):
             p.get("course_text") or p["header1"],
             horse_patterns=p.get("horse_patterns"),
             chokyo_front_umabans={str(ub) for ub in red_here},
+            race_title=p.get("header1", ""),
         )
         for sd in scored_data.values():
             sd.pop("score_pace", None)
@@ -9401,6 +9402,8 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
 
         facts = [f"直近の通過順がある{len(corners)}走の最初の位置は"
                  + "・".join(str(pos) for _, pos in corners) + "番手"]
+        if p.get("central_adjustment", 0) > 0:
+            facts.append("中央所属のため交流戦でやや前に補正")
         placed = next(((pos, h["rank"]) for h, pos in corners
                        if str(h.get("rank", "")).isdigit() and 1 <= int(h["rank"]) <= 3), None)
         if placed:
@@ -9420,7 +9423,17 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
     return lines
 
 
-def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_patterns=None, chokyo_front_umabans=None):
+def is_debut_race(title):
+    # 「川崎所属デビュー馬未勝利」は既走馬の競走。
+    return bool(re.search(r"新馬|デビュー戦|デビュー競走", str(title or "")))
+
+
+def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_patterns=None,
+                        chokyo_front_umabans=None, race_title=""):
+    if is_debut_race(race_title) or is_debut_race(current_distance_str):
+        return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
+    central = {u for u, horse in horses_data.items() if _is_jra_marked_name(horse.get("name"))}
+    mixed = 0 < len(central) < len(horses_data)
     predictions = []
     chokyo_front_umabans = {str(u) for u in (chokyo_front_umabans or [])}
     
@@ -9644,6 +9657,12 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             est_pos -= 1.0
         est_pos = max(1.0, est_pos)
 
+        # 過去走の競馬場補正とは別に、今回の所属差を混合戦で一度だけ反映。
+        central_adjustment = 0.0
+        if mixed and umaban in central and weighted_positions and not lead_reluctant_comment:
+            central_adjustment = min(0.5, est_pos - 1.0)
+            est_pos -= central_adjustment
+
         first_corner_profile = _first_corner_draw_profile(
             hist, today_side, current_place=current_place, current_dist=curr_dist
         ) if _PACE_FIRST_CORNER_DRAW else {
@@ -9657,6 +9676,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             "est_pos": round(est_pos, 2),
             "ideal_pos": ideal_position,
             "has_corner_data": bool(weighted_positions),
+            "central_adjustment": central_adjustment,
             "hist": hist,
             "has_lead_exp": has_lead_experience,
             "has_lead_good_record": has_lead_good_record,
@@ -11443,7 +11463,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                         current_dist = _dist_m.group(1).replace(',', '') if _dist_m else "1400"
                     match_txt = _fetch_matchup_table_selenium(driver, nk_id, grades={}, horses_data=nk_data["horses"], current_course=current_course, current_dist=current_dist)
                     
-                    pace_text, pace_speed_list, pace_bonus_map = predict_pace_python(nk_data["horses"], danwa, nk_data['meta'].get('course',''), horse_patterns=horse_patterns)
+                    pace_text, pace_speed_list, pace_bonus_map = predict_pace_python(nk_data["horses"], danwa, nk_data['meta'].get('course',''), horse_patterns=horse_patterns, race_title=header1)
                     details_text = _strip_chokyo_jockey_lines("\n\n".join(horse_texts))
 
                     final_text = (
@@ -11471,7 +11491,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                     continue
 
                 header1 = f"{nk_data['meta'].get('race_name','')}  {nk_data['meta'].get('course','')}  {nk_data['meta'].get('grade','')}"
-                pace_text, pace_speed_list, pace_bonus_map = predict_pace_python(nk_data["horses"], danwa, nk_data['meta'].get('course',''), horse_patterns=horse_patterns)
+                pace_text, pace_speed_list, pace_bonus_map = predict_pace_python(nk_data["horses"], danwa, nk_data['meta'].get('course',''), horse_patterns=horse_patterns, race_title=header1)
                 details_text = _strip_chokyo_jockey_lines("\n\n".join(horse_texts))
 
                 if mode == "pace":
@@ -11520,7 +11540,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                     any(isinstance(hs, dict) and hs.get("rank") is not None for hs in h.get("hist", []))
                     for h in nk_data["horses"].values()
                 )
-                is_newcomer = ("新馬" in header1) or (not has_any_history)
+                is_newcomer = is_debut_race(header1) or (not has_any_history)
                 
                 m_class = re.search(r'([A-C][1-3]|A[12]|[23]歳)', header1)
                 race_class_str = m_class.group(1).replace('Ａ','A').replace('Ｂ','B').replace('Ｃ','C') if m_class else "C2"

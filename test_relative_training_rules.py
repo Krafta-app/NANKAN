@@ -32,6 +32,29 @@ class CourseReasonTests(unittest.TestCase):
                                            for i in (1, 2)])
 
 
+class MixedPaceTests(unittest.TestCase):
+    def test_debut_skip_even_with_trial_positions(self):
+        horses = {"1": {"name": "試験馬", "hist": [{"pas": "1-1"}]}}
+        text, speeds, bonus = kb.predict_pace_python(horses, {}, "川崎900m", race_title="新馬２歳")
+        self.assertIn("対象外", text)
+        self.assertEqual((speeds, bonus), ([], {}))
+        self.assertFalse(kb.is_debut_race("川崎所属デビュー馬未勝利"))
+
+    def test_current_affiliation_in_mixed_race(self):
+        def positions(names, comments=None):
+            horses = {str(i): {"name": name, "hist": [{"pas": "5-4", "place": "東京"}]}
+                      for i, name in enumerate(names, 1)}
+            _, rows, _ = kb.predict_pace_python(horses, comments or {}, "大井1800m")
+            return {r["umaban"]: r["est_pos"] for r in rows}
+
+        local = positions(["地方馬", "転入馬"])
+        mixed = positions(["地方馬", "［Ｊ］中央馬"])
+        self.assertEqual(mixed["1"], local["1"])
+        self.assertAlmostEqual(mixed["2"], local["2"] - 0.5)
+        self.assertEqual(positions(["[J]甲", "[J]乙"]), local)
+        self.assertEqual(positions(["地方馬", "[J]乙"], {"2": "控える"}), local | {"2": local["2"] + 2})
+
+
 class CornerFigureTests(unittest.TestCase):
     def test_inner_rail_order_and_held_out_runner(self):
         runners = [{"umaban": u, "est_pos": pos} for u, pos in [(6, 1.2), (3, 1.5), (10, 4.0)]]
