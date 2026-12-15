@@ -43,6 +43,10 @@ class RefreshTest(unittest.TestCase):
             with patch("urllib.request.urlopen", side_effect=response) as fetch:
                 sync.refresh(Path(tmp), now)
                 self.assertEqual(fetch.call_count, 14)
+                # テスト用ZIPの更新日を、固定した開催日にそろえる。
+                import os
+                for archive_path in Path(tmp).rglob("*.zip"):
+                    os.utime(archive_path, (now.timestamp(), now.timestamp()))
                 sync.refresh(Path(tmp), now)
                 self.assertEqual(fetch.call_count, 14)
             with patch("urllib.request.urlopen", return_value=io.BytesIO(b"invalid")), patch.object(sync, "_due", return_value=True):

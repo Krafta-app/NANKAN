@@ -24,6 +24,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from urllib.parse import urljoin
 import networkx as nx
+from race_condition import apply_condition
 
 try:
     # NAR公式の月次レースCSVから作る実績データベース。
@@ -2906,7 +2907,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261216_course_lead"
+SCORE_POLICY_VERSION = "v20261216_condition1"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -6948,7 +6949,8 @@ def calculate_horse_scores(
 
         if is_young: score_3 = int(score_3 * 0.5)
 
-        # 叩2は若馬の内容点半減後に加え、年齢を問わず最終的に+5を保証する。
+        # 過去予想と同じ基礎点を保持し、叩２の変更分は状態補正にまとめる。
+        recovery_only = min(5, score_3)
         if tataki_second:
             score_3 += 5
             flags.append("【叩2】")
@@ -7085,6 +7087,7 @@ def calculate_horse_scores(
         scored_data[umaban] = {
             "score_2": score_2,
             "score_3": score_3,
+            "recovery_only": recovery_only,
             "score_4": score_4,
             "score_4_raw": raw_score_4,
             "score_chokyo_prev": score_chokyo_prev,
@@ -7477,7 +7480,7 @@ def _deterministic_total(sc):
     sp = int(sc.get("score_pace", 0) or 0)   # ⑦展開加点(コース別先行加点＋逃げ実績加点)
     spt = int(sc.get("score_pattern", 0) or 0)  # 好走パターン(ユーザーメモ)による±5
     sct = int(sc.get("score_chokyo_top", 0) or 0)  # 全体＋レース内の調教順位加点（合計最大8）
-    return s2 + s3 + s4 + s5 + s6 + sp + spt + sct
+    return s2 + s3 + s4 + s5 + s6 + sp + spt + sct + int(sc.get("score_condition") or 0)
 
 
 def _format_pattern_short(pattern):
@@ -7669,6 +7672,10 @@ def format_deterministic_evaluation(horses_data: dict, cyokyo_data: dict, scored
             part_txt = "/".join(f"{k}{v:g}" for k, v in parts.items())
             ability_disp = f"⑧能力{int(sc['score_ability'])}({part_txt}) "
         block += f"【内訳】{ability_disp}⑤{rel_label}={s5} ④調教{s4}{prev_disp} ②騎手{jockey_score_disp} ⑥対戦{s6} ③盛返{s3}{pace_disp}{pat_disp}{chokyo_top_disp}\n"
+        if sc.get("condition_note"):
+            days = sc.get("days_since_start")
+            interval = f"前走から{days}日／" if days is not None else ""
+            block += f"【状態補正】{int(sc['score_condition']):+d}点（{interval}{sc['condition_note']}／合計±5点まで）\n"
         block += speed_line
         block += f"{flags} 「{comment}」\n" if flags else f"「{comment}」\n"
         block += f"【調教】\n{cyokyo_display}\n"
@@ -11415,6 +11422,9 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                     is_young, race_class_str, r_num, pace_speed_list,
                     is_newcomer=is_newcomer, speed_as_of=target_race_date,
                 )
+
+                if not is_newcomer:
+                    apply_condition(scored_data, nk_data["horses"], danwa, target_race_date, parse_date)
 
                 # 展開加点(⑦): 競馬場×距離別の前30%と、ハナ候補の逃げ実績を評価。
                 for _u, _b in (pace_bonus_map or {}).items():

@@ -777,6 +777,36 @@ class AbilityAllocationTests(unittest.TestCase):
 
 
 
+class RaceConditionTests(unittest.TestCase):
+    def points(self, comment, days=60, training=15, improvement=0, second=False, recovery=0):
+        from race_condition import POLICY, adjustment, signals
+        features = signals(comment, days, training, improvement)
+        return adjustment(features, improvement, second, recovery, POLICY)[0]
+
+    def test_rest_requires_evidence(self):
+        self.assertEqual(self.points("○ 放牧明け", days=100), 0)
+        self.assertEqual(self.points("◎", days=59), 0)
+        self.assertEqual(self.points("◎", days=60), 3)
+        self.assertEqual(self.points("◎", training=10), 0)
+        self.assertEqual(self.points("◎", training=10, improvement=2), 3)
+        self.assertEqual(self.points("○ 乗り込みは十分"), 3)
+
+    def test_no_double_penalty_and_no_false_warning(self):
+        self.assertEqual(self.points("△ まだ重そう。叩いてから", second=True), -5)
+        self.assertEqual(self.points("○ 使いつつ上向き"), 0)
+        self.assertEqual(self.points("○ 仕上がりはいいが、まだ重そう"), -3)
+        self.assertEqual(self.points("○ 仕上がりはいい", days=20), 2)
+
+    def test_second_start_preserves_recovery_and_total_is_idempotent(self):
+        from datetime import datetime
+        sc = {"1": {"score_3": 5, "tataki_second": True, "recovery_only": 2}}
+        horses = {"1": {"hist": [{"date":"26.12.1","text":"能試"}, {"date":"26.9.1"}]}}
+        for _ in range(2):
+            kb.apply_condition(sc, horses, {"1":"○"}, datetime(2026,12,16), kb.parse_date)
+            self.assertEqual(sc["1"]["days_since_start"], 106)
+            self.assertEqual(kb._deterministic_total(sc["1"]), 4)
+
+
 class EarlyRoleTests(unittest.TestCase):
     def test_slow_pace_does_not_stack_a_flat_front_bonus(self):
         from unittest.mock import patch
