@@ -554,8 +554,12 @@ function buildRaceRow(race, { showPlace }) {
     ? `<span class="rb-conf ${conf.cls}" title="上位評価の信頼度（B以上で3着以内を占める目安）">信頼度 ${conf.level} ${conf.score}点</span>`
     : "";
   const counts = tierCounts(race);
-  const axis = (counts.S || 0) + (counts.A || 0) === 1
-    ? '<span class="rl-axis" title="S・A評価が合計1頭">単独軸</span>' : "";
+  let axis = "";
+  if ((counts.S || 0) + (counts.A || 0) === 1) {
+    axis = conf?.level === "低"
+      ? '<span class="rl-axis rl-axis-pick" title="信頼度は低でも、S・A評価は合計1頭。軸候補に注目">軸評価</span>'
+      : '<span class="rl-axis" title="S・A評価が合計1頭">単独軸</span>';
+  }
   const info = state.nerai[race.race_key];
   const neraiBadge = info?.isTarget
     ? `<span class="rb-nerai" title="同競馬場での対戦やS/A同士の直接対決に該当する馬が${info.count}頭 → 狙いやすいレース">狙</span>`

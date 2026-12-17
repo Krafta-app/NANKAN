@@ -1922,6 +1922,14 @@ textarea {
   white-space: nowrap;
 }
 
+.rl-axis-pick {
+  background: #e8f1fb;
+  border: 1px solid #99bde2;
+  border-radius: 5px;
+  padding: 1px 6px;
+  line-height: 1.35;
+}
+
 .rl-line2 .rb-nerai {
   min-width: 18px;
   height: 18px;
