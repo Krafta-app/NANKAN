@@ -1702,7 +1702,7 @@ textarea {
   color: #fff;
 }
 
-/* 信用度バッジ */
+/* 信頼度バッジ */
 .rb-conf {
   display: inline-flex;
   align-items: center;
@@ -1714,11 +1714,9 @@ textarea {
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
-.rb-conf.conf-5 { background: #e5f5ec; color: #0f6b3f; border-color: #4caf7d; }
-.rb-conf.conf-4 { background: #e8f1fb; color: #12518e; border-color: #82acd8; }
-.rb-conf.conf-3 { background: #fbf1cf; color: #8a6d00; border-color: #d8b24a; }
-.rb-conf.conf-2 { background: #fff0dd; color: #9a4b00; border-color: #dda04c; }
-.rb-conf.conf-1 { background: #fbe6e3; color: #a4302a; border-color: #e0a19b; }
+.rb-conf.conf-high { background: #e5f5ec; color: #0f6b3f; border-color: #4caf7d; }
+.rb-conf.conf-mid { background: #fbf1cf; color: #745900; border-color: #d8b24a; }
+.rb-conf.conf-low { background: #fbe6e3; color: #a4302a; border-color: #e0a19b; }
 
 /* 「狙」マーク */
 .rb-nerai {
@@ -1913,9 +1911,15 @@ textarea {
 
 .rl-flex { flex: 1 1 auto; }
 
-.rl-line2 .rb-conf {
-  font-size: 10px;
-  padding: 0 6px;
+.rl-line1 .rb-conf {
+  flex: none;
+  white-space: nowrap;
+}
+
+.rl-axis {
+  color: #12518e;
+  font-weight: 800;
+  white-space: nowrap;
 }
 
 .rl-line2 .rb-nerai {

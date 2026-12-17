@@ -1,5 +1,7 @@
+const { withCoverage } = require("./_coverage");
 const {
   compactRace,
+  postgrestIn,
   dateDaysAgoJst,
   handleOptions,
   requireSupabase,
@@ -88,6 +90,16 @@ module.exports = async function handler(req, res) {
 
     const rows = await supabaseFetch("races", { query });
     const races = (rows || []).map(compactRace);
+    const missing = races.filter(r => r.eval_list_text && !r.eval_list_text.includes("上位評価の信頼度"));
+    if (missing.length) {
+      const pages = await supabaseFetch("race_pages", {
+        query: { select: "race_key,data_text", race_key: postgrestIn(missing.map(r => r.race_key)) },
+      }).catch(() => []);
+      const byKey = new Map((pages || []).map(p => [p.race_key, p.data_text]));
+      for (const race of missing) {
+        race.eval_list_text = withCoverage(race.eval_list_text, byKey.get(race.race_key));
+      }
+    }
     const places = [
       ...new Map(
         (placeRows || [])

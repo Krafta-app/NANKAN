@@ -1,3 +1,4 @@
+const { withCoverage } = require("./_coverage");
 const {
   buildHorses,
   compactRace,
@@ -49,6 +50,7 @@ module.exports = async function handler(req, res) {
       }).catch(() => []),
     ]);
 
+    race.eval_list_text = withCoverage(race.eval_list_text, pageRows?.[0]?.data_text);
     const results = resultRows || [];
     const horses = buildHorses(race, results);
     const umaIds = horses.map((horse) => horse.uma_id).filter(Boolean);

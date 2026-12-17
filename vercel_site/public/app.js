@@ -16,7 +16,7 @@ const state = {
   oddsSort: "odds",
   fullRaceLoadingKey: "",
   view: "list",                 // "list"（レース一覧）| "race"（予想）
-  sortMode: readStoredSortMode(), // "race"（レース順）| "conf"（信用度が高い順）
+  sortMode: readStoredSortMode(), // "race"（レース順）| "conf"（信頼度が高い順）
   nerai: {},                    // race_key -> { isTarget, count, ... }
   neraiReq: "",                 // 直近に投げた狙い判定リクエストの識別子（stale判定用）
   neraiTimer: 0,
@@ -294,6 +294,14 @@ async function loadRace(raceKey) {
   state.fullRaceLoadingKey = "";
   try {
     state.raceDetail = state.demo ? demoRace(raceKey) : await apiGet(`/api/race?race_key=${encodeURIComponent(raceKey)}&include_page=0`);
+    const detail = state.raceDetail.race;
+    if (listed && detail && listed.generated_at === detail.generated_at &&
+        raceConfidence(listed) && !raceConfidence(detail)) {
+      const line = listed.eval_list_text.split("\n").find(line => line.startsWith("上位評価の信頼度"));
+      const lines = (detail.eval_list_text || "").split("\n");
+      lines.splice(lines[1]?.startsWith("最高点") ? 2 : 1, 0, line);
+      detail.eval_list_text = lines.join("\n");
+    }
     state.parsed = parsePrediction(state.raceDetail);
     renderAllPanels();
     setStatus(summaryLine());
@@ -445,7 +453,7 @@ function raceHasMemo(race) {
 }
 
 // レース一覧ボード。レース順＝競馬場ごとの列（横並び・横スクロール）、
-// 信用度順＝全レースを信用度が高い順に並べた1列。
+// 信頼度順＝全レースを信頼度が高い順に並べた1列。
 function renderRaceBoard() {
   if (!state.races.length) {
     els.raceRail.className = "race-board";
@@ -478,10 +486,10 @@ function renderGroupedBoard(races) {
   els.raceRail.replaceChildren(...cols);
 }
 
-// 信用度が高い順の1列。同点は競馬場名→R番号で安定させる。各行に競馬場も表示する。
+// 信頼度が高い順の1列。同点は競馬場名→R番号で安定させる。各行に競馬場も表示する。
 function renderFlatBoard(races) {
   const list = [...races].sort((a, b) => {
-    const d = confTierNum(b) - confTierNum(a);
+    const d = confidenceScore(b) - confidenceScore(a);
     if (d) return d;
     const p = String(a.place_name || "").localeCompare(String(b.place_name || ""), "ja");
     if (p) return p;
@@ -491,7 +499,7 @@ function renderFlatBoard(races) {
   col.className = "track-col is-flatcol";
   const head = document.createElement("div");
   head.className = "track-col-head";
-  head.innerHTML = `<div class="tch-place">信用度が高い順<span class="tch-kaisai">${list.length}R</span></div>`;
+  head.innerHTML = `<div class="tch-place">信頼度が高い順<span class="tch-kaisai">${list.length}R</span></div>`;
   col.appendChild(head);
   const body = document.createElement("div");
   body.className = "track-col-body";
@@ -543,8 +551,11 @@ function buildRaceRow(race, { showPlace }) {
 
   const conf = raceConfidence(race);
   const confBadge = conf
-    ? `<span class="rb-conf ${conf.cls}" title="信用度${conf.tier}（S/Aを軸として見る信用度）">信${escapeHtml(conf.tier)}</span>`
+    ? `<span class="rb-conf ${conf.cls}" title="上位評価の信頼度（B以上で3着以内を占める目安）">信頼度 ${conf.level} ${conf.score}点</span>`
     : "";
+  const counts = tierCounts(race);
+  const axis = (counts.S || 0) + (counts.A || 0) === 1
+    ? '<span class="rl-axis" title="S・A評価が合計1頭">単独軸</span>' : "";
   const info = state.nerai[race.race_key];
   const neraiBadge = info?.isTarget
     ? `<span class="rb-nerai" title="同競馬場での対戦やS/A同士の直接対決に該当する馬が${info.count}頭 → 狙いやすいレース">狙</span>`
@@ -560,6 +571,7 @@ function buildRaceRow(race, { showPlace }) {
       <span class="rl-line1">
         <span class="rl-name">${escapeHtml(meta.name || raceDisplayName(race))}</span>
         ${gradeBadge}
+        <span class="rl-flex"></span>${confBadge}
       </span>
       <span class="rl-line2">
         ${race.post_time ? `<span class="rl-time">${escapeHtml(race.post_time)}</span>` : ""}
@@ -567,7 +579,7 @@ function buildRaceRow(race, { showPlace }) {
         ${headTxt ? `<span class="rl-head">${escapeHtml(headTxt)}</span>` : ""}
         ${resultTxt}
         <span class="rl-flex"></span>
-        ${confBadge}${neraiBadge}
+        ${axis}${neraiBadge}
       </span>
     </span>
   `;
@@ -657,45 +669,15 @@ function numVal(value) {
   return Number.isFinite(n) ? n : 999;
 }
 
-/* --------------------------- 信用度・狙い判定 --------------------------- */
-// 信用度は同一レースで何度も参照するので race にキャッシュする。
+/* --------------------------- 信頼度・狙い判定 --------------------------- */
 function raceConfidence(race) {
-  if (!race) return null;
-  if (!("__conf" in race)) race.__conf = computeConfidenceTier(race);
-  return race.__conf;
+  const match = (race.eval_list_text || "").match(/^上位評価の信頼度\s*([高中低])（(\d{1,3})点）/m);
+  if (!match || Number(match[2]) > 100) return null;
+  return { level: match[1], score: Number(match[2]), cls: { 高: "conf-high", 中: "conf-mid", 低: "conf-low" }[match[1]] };
 }
 
-function confTierNum(race) {
-  const conf = raceConfidence(race);
-  const n = conf ? Number(conf.tier) : 0;
-  return Number.isFinite(n) ? n : 0;
-}
-
-// 評価ランク分布から信用度(1〜5)を作る。S/A(軸)が絞れているほど高く、
-// 上位乱立・軸不在・低評価だらけは減点。中央競馬側と同じ「S/Aを軸として見る信用度」。
-function computeConfidenceTier(race) {
-  const counts = tierCounts(race);
-  const field = Object.values(counts).reduce((a, b) => a + b, 0);
-  if (!field) return null;
-  const S = counts.S || 0;
-  const A = counts.A || 0;
-  const B = counts.B || 0;
-  const high = S + A;
-  const lowTail = (counts.D || 0) + (counts.E || 0) + (counts.F || 0) + (counts.G || 0);
-
-  let pts = 0;
-  if (S === 1) pts += 2;                 // 単独S＝明確な軸
-  else if (S === 0 && high === 1) pts += 1; // Sなしでも上位1頭に絞れる
-  else if (S >= 3) pts -= 1;             // S乱立＝軸が絞れない
-  if (high <= 2) pts += 1;               // 上位が絞れている
-  else if (high >= 5) pts -= 1;          // 上位過多＝混戦
-  if (high === 0) pts -= 1;              // 軸不在
-  const core = high + B;
-  if (core >= 4 && core <= Math.ceil(field * 0.65)) pts += 1; // 上位〜中位が程よい厚み
-  if (lowTail >= Math.ceil(field * 0.5)) pts -= 1;            // 低評価だらけ＝紛れ
-
-  const level = pts >= 3 ? 5 : pts >= 2 ? 4 : pts >= 0 ? 3 : pts >= -1 ? 2 : 1;
-  return { tier: String(level), cls: `conf-${level}` };
+function confidenceScore(race) {
+  return raceConfidence(race)?.score ?? -1;
 }
 
 // grades(馬名→tier) から S/A/B… の頭数を数える。無ければ eval_list_text から拾う。
@@ -710,7 +692,7 @@ function tierCounts(race) {
     }
     if (Object.keys(counts).length) return counts;
   }
-  const text = String(race?.eval_list_text || "");
+  const text = String(race?.eval_list_text || "").split("\n")[0];
   const re = /([SABCDEFG])((?:\s*\[\d{1,2}\])+)/g;
   let m;
   while ((m = re.exec(text))) {
