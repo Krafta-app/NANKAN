@@ -397,13 +397,20 @@ def get_training_map(uma_ids):
     if not ids:
         return {}
     try:
-        r = _c().table("horse_training").select("*").in_("uma_id", ids).execute()
-    except Exception:
+        out = {}
+        offset = 0
+        while True:
+            page = (_c().table("horse_training").select("*").in_("uma_id", ids)
+                    .order("uma_id").order("line_text").range(offset, offset + 499).execute())
+            rows = page.data or []
+            for row in rows:
+                out.setdefault(row["uma_id"], []).append(row)
+            if len(rows) < 500:
+                return out
+            offset += len(rows)
+    except Exception as exc:
+        print(f"[supabase] 調教履歴を取得できないため自己ベスト判定を省略: {exc}")
         return {}
-    out = {}
-    for row in (r.data or []):
-        out.setdefault(row["uma_id"], []).append(row)
-    return out
 
 
 # ---------------------------------------------------------------------------

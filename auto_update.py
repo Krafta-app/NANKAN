@@ -62,7 +62,7 @@ def update_meeting(meeting, target_date, races, runner):
         raise RuntimeError(f"未完了R={sorted(missing)}, エラー={errors}")
 
 
-def run(now=None, check_only=False, force=False, run_now=False, require_cloud=False):
+def run(now=None, check_only=False, force=False, run_now=False, require_cloud=False, program=None):
     now = now or datetime.now(JST)
     now = now.astimezone(JST)
     if not (check_only or force or run_now) and not 18 <= now.hour <= 23:
@@ -73,12 +73,16 @@ def run(now=None, check_only=False, force=False, run_now=False, require_cloud=Fa
             raise RuntimeError("クラウド更新にはSupabase設定が必要です。ローカル保存へ切り替えず中止します")
         if not check_only and not (os.environ.get("KEIBABOOK_LOGIN_ID") and os.environ.get("KEIBABOOK_PASSWORD")):
             raise RuntimeError("競馬ブックのクラウド用認証設定がありません")
-    target = now.date() + timedelta(days=1)
+    target = now.date() if program else now.date() + timedelta(days=1)
     with run_lock() as acquired:
         if not acquired:
             log.info("別の自動更新が実行中です")
             return 0
         meetings = discover_meetings(target)
+        if program:
+            meetings = [m for m in meetings if m.program_id == program]
+            if len(meetings) != 1:
+                raise ValueError("本日の開催IDと一致しません")
         if not meetings:
             # 未公開・休催いずれも完了扱いにせず、次回も公式を確認する。
             log.info("%s: 公開済みの南関開催なし。次回も確認します", target)
@@ -121,11 +125,12 @@ def main():
     parser.add_argument("--force", action="store_true", help="時間帯・完了状態によらず翌日分を更新")
     parser.add_argument("--run-now", action="store_true", help="時間帯によらず実行（完了済みはスキップ）")
     parser.add_argument("--require-cloud", action="store_true", help="Supabase未設定なら中止する")
+    parser.add_argument("--today-program", help="発走前の当日再生成用の14桁開催ID")
     args = parser.parse_args()
     os.chdir(ROOT)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
-        return run(check_only=args.check, force=args.force, run_now=args.run_now, require_cloud=args.require_cloud)
+        return run(check_only=args.check, force=args.force or bool(args.today_program), program=args.today_program, run_now=args.run_now, require_cloud=args.require_cloud)
     except Exception:
         log.exception("開催確認に失敗しました。次回に再試行します")
         return 1

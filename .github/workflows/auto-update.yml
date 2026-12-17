@@ -6,6 +6,10 @@ on:
     - cron: '17 9-14 * * *'
   workflow_dispatch:
     inputs:
+      today_program:
+        description: '当日分を再生成する場合のみ発走前に開催IDを指定（空欄なら通常通り翌日）'
+        type: string
+        required: false
       check_only:
         description: '開催確認のみ（生成・保存しない）'
         type: boolean
@@ -28,6 +32,7 @@ jobs:
       KEIBABOOK_LOGIN_ID: ${{ secrets.KEIBABOOK_LOGIN_ID }}
       KEIBABOOK_PASSWORD: ${{ secrets.KEIBABOOK_PASSWORD }}
       PYTHONUNBUFFERED: '1'
+      TODAY_PROGRAM: ${{ inputs.today_program }}
       CHECK_ONLY: ${{ inputs.check_only || false }}
       NANKAN_FETCH_GATEWAY: https://nankan.vercel.app/api/nankan-source
     steps:
@@ -48,13 +53,17 @@ jobs:
         run: python tools/cloud_update_state.py download
       - name: テスト
         run: |
-          python -m unittest test_nankan_http test_auto_update test_relative_training_rules -q
+          python -m unittest test_nankan_http test_auto_update test_relative_training_rules test_exchange_race test_score_leader -q
           node vercel_site/test_nankan_source.js
-      - name: 翌日の開催を確認して更新
+      - name: 対象開催を確認して更新
         run: |
           mkdir -p logs
           set -o pipefail
-          if [ "$CHECK_ONLY" = "true" ]; then
+          if [ -n "$TODAY_PROGRAM" ]; then
+            opts=()
+            if [ "$CHECK_ONLY" = "true" ]; then opts+=(--check); fi
+            python auto_update.py --today-program="$TODAY_PROGRAM" "${opts[@]}" --require-cloud 2>&1 | tee logs/cloud_auto_update.log
+          elif [ "$CHECK_ONLY" = "true" ]; then
             python auto_update.py --check --require-cloud 2>&1 | tee logs/cloud_auto_update.log
           else
             python auto_update.py --run-now --require-cloud 2>&1 | tee logs/cloud_auto_update.log

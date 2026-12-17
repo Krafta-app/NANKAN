@@ -615,10 +615,10 @@ class JraExchangeScoringTests(unittest.TestCase):
             "jockey_p_enabled": False,
         }}
         grades = {kb._norm_horse_name("[J]中央馬"): "S"}
-        result = kb.apply_display_grade_overrides(grades, horses, scored)
+        result = kb.finalize_grades(grades, horses, scored, [])
         self.assertEqual(result[kb._norm_horse_name("[J]中央馬")], "S")
 
-    def test_normal_race_keeps_jockey_p_grade_downgrade(self):
+    def test_normal_race_does_not_downgrade_twice_for_lower_jockey_p(self):
         horses = {"1": {"name": "地方馬"}}
         scored = {"1": {
             "jockey_current": "新騎手", "jockey_prev": "前騎手",
@@ -626,8 +626,8 @@ class JraExchangeScoringTests(unittest.TestCase):
             "jockey_p_enabled": True,
         }}
         grades = {kb._norm_horse_name("地方馬"): "S"}
-        result = kb.apply_display_grade_overrides(grades, horses, scored)
-        self.assertEqual(result[kb._norm_horse_name("地方馬")], "A")
+        result = kb.finalize_grades(grades, horses, scored, [])
+        self.assertEqual(result[kb._norm_horse_name("地方馬")], "S")
 
 
 class RelativeTierConsistencyAdditionalTests(unittest.TestCase):

@@ -25,6 +25,7 @@ from urllib3.util.retry import Retry
 from urllib.parse import urljoin
 import networkx as nx
 from race_condition import apply_condition
+import exchange_race
 
 try:
     # NAR公式の月次レースCSVから作る実績データベース。
@@ -121,7 +122,7 @@ def _is_sprint_distance(dist):
 
 
 # ==================================================
-# 南関・共通実戦速度指数（総合点へは未加算の独立検証軸）
+# 南関・共通実戦速度指数（中央・地方交流戦で採点に使用）
 # ==================================================
 # 保存32レースの時系列比較で、上位3頭捕捉と大敗型の抑制が両立した配合。
 SPEED_INDEX_TOP2_WEIGHT = 0.50
@@ -183,11 +184,11 @@ _NAR_SPEED_PLACE_ALIASES = {'帯広ば': '帯広'}
 
 def _is_jra_marked_name(name):
     """馬名先頭の [J]（全角を含む）をJRA交流馬の確定印として扱う。"""
-    return bool(re.match(r'^\s*[\[［]\s*[JＪ]\s*[\]］]', str(name or '')))
+    return exchange_race.is_central({"name": name})
 
 
 def _is_jra_exchange_race(horses_data):
-    return any(_is_jra_marked_name((horse or {}).get('name')) for horse in (horses_data or {}).values())
+    return exchange_race.mixed(horses_data)
 
 
 def _winner_clock_to_seconds(value):
@@ -1021,7 +1022,7 @@ def calculate_common_speed_indices(horses_data, current_course='', current_dist=
 
     index=今回の内外枠側へ寄せた指数。
     highest_index=取得できた近走の最高値、course_index=今回と同場同距離の実戦指数。
-    すべて独立検証軸で、総合点には加算しない。
+    交流戦の能力採点にはダートの共通指数を使用する。
     """
     as_of_dt = as_of if isinstance(as_of, datetime) else datetime.now()
     meta_rows = _load_speed_race_meta(cache_dir)
@@ -1082,9 +1083,9 @@ def calculate_common_speed_indices(horses_data, current_course='', current_dist=
         [int(u) for u in (horses_data or {}).keys() if str(u).isdigit()] or [len(horses_data or {})]
     )
     result = {}
-
+    mixed = _is_jra_exchange_race(horses_data)
     for umaban, horse in (horses_data or {}).items():
-        jra_exchange_bonus = SPEED_INDEX_JRA_EXCHANGE_BONUS if _is_jra_marked_name((horse or {}).get('name')) else 0.0
+        jra_exchange_bonus = SPEED_INDEX_JRA_EXCHANGE_BONUS if mixed and exchange_race.is_central(horse) else 0.0
         run_scores = []
         # future/無効行を先に除外し、その後で有効な直近5走を採る。
         # 先に [:5] すると、バックテスト時に未来行が過去の有効走を押し出してしまう。
@@ -1102,6 +1103,8 @@ def calculate_common_speed_indices(horses_data, current_course='', current_dist=
                 hist.get('source_place') or hist.get('place') or ''
             )
             surface = _normalize_speed_surface(place, hist.get('surface'))
+            if mixed and surface != 'ダ':
+                continue
             course_variant = str(hist.get('course_variant') or '')
             if raw_time <= 0 or dist <= 0 or not place or place == '不明':
                 continue
@@ -2907,7 +2910,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261216_condition1"
+SCORE_POLICY_VERSION = "v20261217_grade1"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -3275,7 +3278,7 @@ def _chokyo_load_penalty(line):
     返す値は比較用にのみ加算し、表示タイムには反映しない。"""
     s = str(line or "")
     self_part = s.split(' / ', 1)[0]   # 本人の負荷区間（時計を含む。日付スラッシュは無視）
-    has_awase = ' / ' in s             # 併せ相手の記載 = 併せ馬
+    has_awase = ' / ' in s and not s.endswith(' / 不明')             # 併せ相手の記載 = 併せ馬
     if has_awase or ('一杯' in self_part):
         return 0.2
     if '強め' in self_part:
@@ -3611,12 +3614,7 @@ def _rebuild_race_with_chokyo(p, red_here, rank_here=None):
         apply_pattern_bonus(scored_data, horses, pace_speed_list, p.get("horse_patterns"))
 
     ai_out_clean, grades = format_deterministic_evaluation(horses, p["cyokyo"], scored_data, p["danwa"])
-    grades = apply_internal_rank_locks(grades, p["rank_locks"])
-    grades = adjust_grades_by_jockey_choices(grades, horses)
-    grades = apply_score_floor_to_grades(grades, horses, scored_data)
-    grades = apply_e_rescue_floor(grades, horses, scored_data)
-    grades = ensure_top_grade_presence(grades)
-    grades = apply_display_grade_overrides(grades, horses, scored_data)
+    grades = finalize_grades(grades, horses, scored_data, p["rank_locks"])
 
     ai_out_clean = _apply_final_grades_to_ai_detail(ai_out_clean, grades)
     ai_out_clean = ensure_race_content_in_ai_detail(ai_out_clean, horses)
@@ -3815,6 +3813,10 @@ def _parse_training_line_full(line):
     m_d = re.search(r'(\d{1,2})/(\d{1,2})', line)
     train_date = f"{int(m_d.group(1)):02d}/{int(m_d.group(2)):02d}" if m_d else ""
     course, is_main = _extract_training_course(line)
+    if m_d:
+        after_date = line[m_d.end():].strip().split()
+        if after_date:
+            course = exchange_race.course_key(after_date[0]) or course
     self_part = str(line).split(' / ', 1)[0]
     load_type = next((w for w in ("一杯", "強め", "馬なり") if w in self_part), "")
     awase = ' / ' in str(line)
@@ -3851,7 +3853,73 @@ def _build_training_rows(horses, cyokyo, race_key):
                 continue
             parsed.update({"uma_id": uid, "horse_name": h.get("name", ""), "race_key": race_key})
             rows.append(parsed)
-    return rows
+    # 同じ調教行の重複による一括upsert失敗を防ぐ。
+    return list({(r["uma_id"], r["line_text"]): r for r in rows}.values())
+
+
+def _training_day(row):
+    """保存元レース日を基準に調教日(MM/DD)の年を復元する。"""
+    race = datetime.strptime(row["race_key"].split("_")[0], "%Y%m%d").date()
+    month, day = map(int, row["train_date"].split("/"))
+    year = race.year - int((month, day) > (race.month, race.day))
+    return race, race.replace(year=year, month=month, day=day)
+
+
+def _personal_training_best(current, history):
+    """過去3日以上の同条件で実時計・負荷補正時計の両方を更新したら加点。"""
+    best = (0, "")
+    for row in current:
+        if not row.get("course"):
+            continue
+        try:
+            race, day = _training_day(row)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        if (race - day).days > 180:
+            continue
+        for field, label, points in (("time_3f", "3F", 2), ("time_1f", "1F", 1)):
+            value = row.get(field)
+            if not value or points <= best[0]:
+                continue
+            past = []
+            for old in history:
+                if (old.get("uma_id") != row["uma_id"] or not old.get(field)
+                        or old.get("course") != row["course"]
+                        or bool(old.get("is_main")) != bool(row["is_main"])):
+                    continue
+                try:
+                    prev_race, prev_day = _training_day(old)
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    continue
+                if prev_race >= race or prev_day >= day or (prev_race - prev_day).days > 180:
+                    continue
+                t = float(old[field])
+                past.append((prev_day, t, round(t + _chokyo_load_penalty(old["line_text"]), 1)))
+            count = len({x[0] for x in past})
+            if count < 3:
+                continue
+            record = min(x[1] for x in past)
+            adjusted = round(value + _chokyo_load_penalty(row["line_text"]), 1)
+            if value < record and adjusted < min(x[2] for x in past):
+                course = row["course"] + ("本" if row["is_main"] else "")
+                best = (points, f"調教自己ベスト+{points}（{course}{label} 過去{count}日分 {record:.1f}→{value:.1f}秒）")
+    return best
+
+
+def _apply_personal_training(scored, horses, cyokyo, race_key, histories=None):
+    import store
+    grouped = {}
+    for row in _build_training_rows(horses, cyokyo, race_key):
+        grouped.setdefault(row["uma_id"], []).append(row)
+    if histories is None:
+        histories = store.get_training_map(list(grouped))
+    for number, horse in horses.items():
+        uid = horse.get("uma_id")
+        score = scored.get(str(number), scored.get(number))
+        if uid in grouped and score is not None:
+            points, detail = _personal_training_best(grouped[uid], histories.get(uid, []))
+            score["score_chokyo_best"] = points
+            score["chokyo_best_detail"] = detail
 
 
 def _build_kon_chokyo_marks(per_race_ai_text, num_races_total):
@@ -6767,7 +6835,7 @@ def calculate_horse_scores(
         )
 
     # 競馬場・距離・開催日馬場差を補正した独立の共通実戦速度指数。
-    # 検証段階のため総合点へは足さず、順位と根拠だけを表示する。
+    # 交流戦のみ共通指数を能力点に反映する。
     common_speed_indices = calculate_common_speed_indices(
         horses_data, current_course=current_course, current_dist=current_dist,
         as_of=speed_as_of,
@@ -7024,7 +7092,9 @@ def calculate_horse_scores(
                     chokyo_rank_disp = _best_e.get("disp") or f"{_best_e['course_key'][0]}{_best_e['time']:.1f}"
 
             is_kakushita_awase = False
-            if a_part == "単走":
+            if a_part == "不明":
+                pass
+            elif a_part == "単走":
                 score_4 += 2
             else:
                 # 併せ馬の状況を「相手クラス×結果(先着/同入/遅れ)×内外位置×負荷」で評価。
@@ -7147,10 +7217,21 @@ def calculate_horse_scores(
             ),
         }
 
+        if is_jra_exchange:
+            scored_data[umaban].update(
+                exchange_form=exchange_race.dirt_form(horse_data.get("hist"), speed_as_of, parse_date),
+                exchange_workout=exchange_race.workout(cyokyo_text, speed_as_of),
+            )
+
     apply_no_relative_scores(scored_data)
     apply_ability_allocation(scored_data)
 
     return scored_data, relative_html, same_condition_locks, internal_verdicts
+
+
+S_MIN_POINTS = 70
+S_MIN_GAP = 15
+S_AUTOMATIC_POINTS = 90
 
 
 def _rank_from_totals(totals):
@@ -7160,7 +7241,7 @@ def _rank_from_totals(totals):
     sorted_scores = sorted([t for _, t in totals], reverse=True)
     max_score = sorted_scores[0]
     second_score = sorted_scores[1] if len(sorted_scores) >= 2 else max_score
-    s_condition = (max_score >= 75) and ((max_score - second_score) >= 15)
+    s_condition = max_score >= S_MIN_POINTS and max_score - second_score >= S_MIN_GAP
 
     def _band_a(diff):
         # 高得点シナリオ(a): D/E のみ +5 拡張
@@ -7191,8 +7272,8 @@ def _rank_from_totals(totals):
     ranks = {}
     for umaban, total in totals:
         diff = max_score - total
-        if max_score >= 90:
-            ranks[umaban] = "S" if total >= 90 else _band_a(diff)
+        if max_score >= S_AUTOMATIC_POINTS:
+            ranks[umaban] = "S" if total >= S_AUTOMATIC_POINTS else _band_a(diff)
         elif s_condition:
             ranks[umaban] = "S" if total == max_score else _band_b(diff)
         else:
@@ -7347,39 +7428,50 @@ def ensure_top_grade_presence(grades):
     return new_grades
 
 
-def apply_display_grade_overrides(grades, horses_data, scored_data):
-    """総合評価で表示する最終ランクを grades 自体へ反映する。
+def finalize_grades(grades, horses, scores, locks):
+    """初回と調教順位の反映後で同じ判定を行う。騎手P差は既に点数に反映済み。"""
+    direct = apply_internal_rank_locks(grades, locks)
+    chosen = adjust_grades_by_jockey_choices(direct, horses)
+    final = apply_score_floor_to_grades(chosen, horses, scores)
+    final = apply_e_rescue_floor(final, horses, scores)
+    final = ensure_top_grade_presence(final)
+    for u, horse in horses.items():
+        sc = scores.get(str(u), scores.get(u))
+        if sc is None:
+            continue
+        name = _norm_horse_name(horse.get("name", ""))
+        reasons = []
+        if direct.get(name) != grades.get(name):
+            reasons.append("直接対決")
+        if chosen.get(name) != direct.get(name):
+            reasons.append("前走騎手が他馬に騎乗")
+        sc["grade_reasons"] = reasons
+    return final
 
-    これまで build_evaluation_list() だけで行っていた「騎手Pが下がる乗り替わり時の
-    S→A」を、対戦表・出走馬分析・保存gradesにも同じように効かせる。
-    """
-    if not grades or not horses_data or not scored_data:
-        return grades
-    if _is_jra_exchange_race(horses_data):
-        # 交流戦は騎手P自体を採点しないため、P低下によるS→Aも行わない。
-        return grades
-    new_grades = {k: _rank_floor_e(v) for k, v in grades.items()}
-    for u, hd in horses_data.items():
-        name_norm = _norm_horse_name((hd or {}).get("name", ""))
-        if not name_norm:
+
+def _grade_summary(grades, horses, scores):
+    """総合点首位と最終評価の違いを明示。同点時は馬番で優劣をつけない。"""
+    if not horses or not scores or any(not scores.get(str(u)) for u in horses):
+        return ""
+    pts = {u: _deterministic_total(scores[str(u)]) for u in horses}
+    bands = _rank_from_totals(list(pts.items()))
+    actual = {u: grades.get(_norm_horse_name(h["name"])) for u, h in horses.items()}
+    best = max(pts.values())
+    notes = []
+    for u in sorted(pts, key=int):
+        if pts[u] != best or not actual[u]:
             continue
-        grade = new_grades.get(name_norm, "")
-        if not grade:
-            for k_norm, v in new_grades.items():
-                if k_norm and (k_norm in name_norm or name_norm in k_norm):
-                    name_norm = k_norm
-                    grade = v
-                    break
-        if grade != "S":
-            continue
-        sd = scored_data.get(str(u), scored_data.get(u, {}))
-        curr = sd.get("jockey_current", "")
-        prev = sd.get("jockey_prev", "")
-        p_base = sd.get("jockey_p_base", 0)
-        p_prev = sd.get("jockey_p_prev", 0)
-        if prev and curr and curr != prev and p_base < p_prev:
-            new_grades[name_norm] = "A"
-    return new_grades
+        if bands[u] != actual[u]:
+            why = "・".join(scores[str(u)].get("grade_reasons", []))
+            reason = f"（{why}）" if why else ""
+            notes.append(f"[{u}] 点数判定{bands[u]}→最終{actual[u]}{reason}")
+        elif bands[u] == "S" and best < 75:
+            notes.append(f"[{u}] S試行枠（70〜74点・15点差以上）")
+    if notes:
+        top = min(("SABCDE".index(g), -pts[u]) for u, g in actual.items() if g in ("S","A","B","C","D","E"))
+        targets = [u for u in sorted(pts, key=int) if actual[u] == "SABCDE"[top[0]] and pts[u] == -top[1]]
+        notes.append("最終評価首位 " + "".join(f"[{u}]" for u in targets))
+    return "\n".join(notes)
 
 
 def _grade_for_display_name(grades, hname, fallback=""):
@@ -7438,6 +7530,10 @@ def apply_ability_allocation(scored_data):
     """
     if not scored_data or not ability_allocation_enabled():
         return scored_data
+    if all("exchange_form" in sc for sc in scored_data.values()):
+        for sc in scored_data.values():
+            exchange_race.ability(sc)
+        return scored_data
     keys = list(scored_data.keys())
     rel = [min(1.0, max(0.0, float(scored_data[k].get("score_5", 0) or 0) / 50.0)) for k in keys]
     joc = [min(1.0, max(0.0, float(scored_data[k].get("score_2", 0) or 0) / 15.0)) for k in keys]
@@ -7480,7 +7576,8 @@ def _deterministic_total(sc):
     sp = int(sc.get("score_pace", 0) or 0)   # ⑦展開加点(コース別先行加点＋逃げ実績加点)
     spt = int(sc.get("score_pattern", 0) or 0)  # 好走パターン(ユーザーメモ)による±5
     sct = int(sc.get("score_chokyo_top", 0) or 0)  # 全体＋レース内の調教順位加点（合計最大8）
-    return s2 + s3 + s4 + s5 + s6 + sp + spt + sct + int(sc.get("score_condition") or 0)
+    return (s2 + s3 + s4 + s5 + s6 + sp + spt + sct + int(sc.get("score_condition") or 0)
+            + int(sc.get("score_chokyo_best") or 0) + exchange_race.extra(sc))
 
 
 def _format_pattern_short(pattern):
@@ -7671,7 +7768,11 @@ def format_deterministic_evaluation(horses_data: dict, cyokyo_data: dict, scored
             parts = sc.get("ability_parts") or {}
             part_txt = "/".join(f"{k}{v:g}" for k, v in parts.items())
             ability_disp = f"⑧能力{int(sc['score_ability'])}({part_txt}) "
+        if sc.get("chokyo_best_detail"):
+            chokyo_top_disp += " " + sc["chokyo_best_detail"]
         block += f"【内訳】{ability_disp}⑤{rel_label}={s5} ④調教{s4}{prev_disp} ②騎手{jockey_score_disp} ⑥対戦{s6} ③盛返{s3}{pace_disp}{pat_disp}{chokyo_top_disp}\n"
+        if sc.get("exchange_workout"):
+            block += f"【交流調教】{sc['exchange_workout']['label']}（順位・自己ベストとの重複調整後 +{exchange_race.extra(sc)}点）\n"
         if sc.get("condition_note"):
             days = sc.get("days_since_start")
             interval = f"前走から{days}日／" if days is not None else ""
@@ -7856,7 +7957,11 @@ def parse_nankankeiba_detail(html, place_name, resources):
 
             jg_td = row.select_one("td.cs-g1")
             j_raw, t_raw = "", ""
+            trainer_affiliation = ""
             if jg_td:
+                stable = jg_td.select_one('a[href*="/cho_info/"] + span.nk23_u-text10')
+                if stable:
+                    trainer_affiliation = unicodedata.normalize("NFKC", stable.get_text(strip=True)).strip(" ()")
                 links = jg_td.select("a")
                 if len(links) >= 1: j_raw = links[0].get_text(strip=True)
                 if len(links) >= 2: t_raw = links[1].get_text(strip=True)
@@ -8083,6 +8188,7 @@ def parse_nankankeiba_detail(html, place_name, resources):
                 "uma_id": uma_id,
                 "jockey": j_full,
                 "trainer": t_full,
+                "trainer_affiliation": trainer_affiliation,
                 "power": curr_power_str,
                 "weight": curr_weight,
                 "prev_jockey": prev_jockey_latest,
@@ -8428,6 +8534,13 @@ def _fetch_matchup_page_html(driver, url):
     last_error = ""
     cache_path = _taisen_cache_path(url)
     page_gone = False
+    cached = _load_taisen_cache(cache_path)
+    if cached:
+        try:
+            if time.time() - os.path.getmtime(cache_path) < 1800:
+                return cached, ""
+        except OSError:
+            pass
 
     # 対戦表（/taisen/...do）はJS不要・ログイン不要の静的HTML。
     # requestsで取得するのが最も確実かつ高速なので、まずこちらを試す。
@@ -8439,6 +8552,8 @@ def _fetch_matchup_page_html(driver, url):
             res.encoding = "cp932"
             if res.status_code >= 400:
                 last_error = f"HTTP {res.status_code}"
+                if res.status_code in (401, 403, 429):
+                    return (cached, "") if cached else ("", last_error)
                 # 404は分析ページ未生成/期限切れ。リトライしても無駄なので即抜ける
                 if res.status_code == 404:
                     page_gone = True
@@ -9455,8 +9570,8 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                         chokyo_front_umabans=None, race_title=""):
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
-    central = {u for u, horse in horses_data.items() if _is_jra_marked_name(horse.get("name"))}
-    mixed = 0 < len(central) < len(horses_data)
+    central, local = exchange_race.field(horses_data)
+    mixed = bool(central and local)
     predictions = []
     chokyo_front_umabans = {str(u) for u in (chokyo_front_umabans or [])}
     
@@ -10111,6 +10226,24 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     return tenkai_text, speed_data_list, pace_bonus_map
 
 
+def _score_leader_line(horses, scores):
+    """評価ランクとは独立した、出走馬分析と同じ合計点の表示。"""
+    if not horses or not scores or any(not scores.get(str(u)) for u in horses):
+        return ""
+    totals = {u: _deterministic_total(scores[str(u)]) for u in horses}
+    best = max(totals.values())
+    leaders = sorted((u for u, total in totals.items() if total == best), key=int)
+    if len(leaders) > 1:
+        numbers = "".join(f"[{u}]" for u in leaders)
+        return f"最高点（同点） {numbers} {best}点"
+    u = leaders[0]
+    line = f"最高点 [{u}]{horses[u]['name']} {best}点"
+    if len(totals) > 1:
+        gap = best - max(v for k, v in totals.items() if k != u)
+        line += f"（次点と{gap}点差）"
+    return line
+
+
 def build_evaluation_list(grades, horses_data, scored_data=None, current_course="", current_dist=None):
     rank_map = {"S": [], "A": [], "B": [], "C": [], "D": [], "E": [], "無": []}
     
@@ -10138,6 +10271,23 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
             else: parts.append(f"{r}{nums}")
     
     eval_text += "  " + "  ".join(parts)
+
+    leader = _score_leader_line(horses_data, scored_data)
+    if leader:
+        eval_text += "\n" + leader
+        note = _grade_summary(grades, horses_data, scored_data)
+        if note:
+            eval_text += "\n" + note
+
+    if scored_data and _is_jra_exchange_race(horses_data):
+        central, local = exchange_race.field(horses_data)
+        eval_text += f"\n中央・地方交流　JRA{len(central)}頭／地方{len(local)}頭"
+        if ability_allocation_enabled():
+            eval_text += "　共通速度40・ダート近走15・相対10"
+        for u, sc in scored_data.items():
+            workout = sc.get("exchange_workout") or {}
+            if workout.get("points", 0) >= 4:
+                eval_text += f"\n調教相手候補 [{u}] {workout['label']}（追加+{exchange_race.extra(sc)}点）"
 
     if scored_data:
         chumoku_items = []
@@ -10215,7 +10365,7 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
 
 
 def build_speed_index_table(horses_data, scored_data):
-    """今回枠寄り指数・最高指数・コース指数の検証表。総合点には使わない。"""
+    """今回枠寄り指数・最高指数・コース指数の検証表。"""
     rows = []
     for umaban, horse in (horses_data or {}).items():
         sc = (scored_data or {}).get(umaban) or (scored_data or {}).get(str(umaban)) or {}
@@ -10347,7 +10497,7 @@ def build_speed_index_table(horses_data, scored_data):
         + ' 指数は今回の内側/外側に該当する値だけを表示します。'
         '最高指数は取得できた近走の最高値、コース指数は今回と同競馬場・同距離の実戦指数です。'
         '最高指数・コース指数は、それぞれ上位3頭を太字にします。'
-        'いずれも平均級70・レコード級100で、総合点には加算しません。'
+        '平均級70・レコード級100。中央・地方交流戦の専用配点ではダートの共通指数を能力点に使います。'
         '過去走は各走日の馬場差で標準化し、本日の馬場差は能力順位へ一律加算しません。'
         '地方はNAR公式の全場・芝ダート・回り・距離別基準と開催日馬場差を使います。'
         'JRAはcourse-dbの全102コース基準を使い、日別補正はありません。'
@@ -11423,6 +11573,12 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                     is_newcomer=is_newcomer, speed_as_of=target_race_date,
                 )
 
+                try:
+                    _apply_personal_training(scored_data, nk_data["horses"], cyokyo,
+                                             f"{year}{month}{day}_{place_code}_{r_num}")
+                except Exception as exc:
+                    print(f"[調教自己ベスト] 履歴比較をスキップ: {exc}")
+
                 if not is_newcomer:
                     apply_condition(scored_data, nk_data["horses"], danwa, target_race_date, parse_date)
 
@@ -11450,12 +11606,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
 
                 # 順序: 素点バンド → 内部ロック(同場の確定勝敗) → 騎手選択 → 点数下限 → S/A保証。
                 # 対戦表は⑥加点で取り込んだので降格パス(adjust_grades_by_matchups)は廃止。
-                grades = apply_internal_rank_locks(grades, rank_locks)
-                grades = adjust_grades_by_jockey_choices(grades, nk_data["horses"])
-                grades = apply_score_floor_to_grades(grades, nk_data["horses"], scored_data)
-                grades = apply_e_rescue_floor(grades, nk_data["horses"], scored_data)
-                grades = ensure_top_grade_presence(grades)
-                grades = apply_display_grade_overrides(grades, nk_data["horses"], scored_data)
+                grades = finalize_grades(grades, nk_data["horses"], scored_data, rank_locks)
 
                 ai_out_clean = _apply_final_grades_to_ai_detail(ai_out_clean, grades)
                 ai_out_clean = ensure_race_content_in_ai_detail(ai_out_clean, nk_data["horses"])
