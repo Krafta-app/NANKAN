@@ -41,7 +41,7 @@ class StrictEGradeTest(unittest.TestCase):
         grades = dict.fromkeys(range(10), "E")
         grades[9] = "D"
         points = dict.fromkeys(grades, 15)
-        points[1] = 16
+        points[1] = 21
         powers = {0:3, 1:3, 2:4, 3:0, 4:-1, 9:0}
         result = kb.restrict_e_grades(grades, points, powers)
         self.assertEqual([i for i,g in result.items() if g=="E"], [0,3])
@@ -59,3 +59,31 @@ class StrictEGradeTest(unittest.TestCase):
         self.assertEqual(final["馬2"], "E")
         scores["2"]["jockey_p_enabled"] = False
         self.assertNotIn("E",kb.finalize_grades(grades,horses,scores,[],"浦和").values())
+
+    def test_low_power_extension(self):
+        grades = dict.fromkeys(range(10), "E")
+        points = dict.fromkeys(grades, 20)
+        points[3] = 16
+        points[4] = 21
+        points[5] = 15
+        p = {0:0, 1:1, 2:2, 3:3, 4:1, 5:3}
+        new = kb.restrict_e_grades(grades, points, p)
+        self.assertEqual([i for i in new if new[i] == "E"], [0,1,5])
+
+
+class DebutGradeTest(unittest.TestCase):
+    def test_title_and_ties(self):
+        for title in ("スパーキングデビュー２歳", "ドリームチャレンジ２歳新馬ア", "デビュー戦"):
+            self.assertTrue(kb.is_debut_race(title))
+        for title in ("浦和デビュー選抜馬", "川崎所属デビュー馬未勝利", "船橋デビュー馬限定未勝利選抜馬２歳", "２歳(二)"):
+            self.assertFalse(kb.is_debut_race(title))
+        self.assertEqual(list(kb.debut_grades(dict(enumerate([45,45,44,40,40,35,30,25]))).values()),
+                         list("AAABBCCD"))
+
+    def test_debut_route_only(self):
+        horses = {str(i):dict(name=f"馬{i}") for i in range(8)}
+        scores = {u:dict(score_5=45-int(u)) for u in horses}
+        grades = {h["name"]:"A" for h in horses.values()}
+        for title, expected in [("浦和デビュー選抜馬","AAAAAAAA"), ("２歳新馬","SAABBCCD")]:
+            actual = kb.finalize_grades(grades,horses,scores,[],"浦和",title)
+            self.assertEqual(list(actual.values()),list(expected))

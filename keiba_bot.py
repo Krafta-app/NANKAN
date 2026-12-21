@@ -3614,7 +3614,7 @@ def _rebuild_race_with_chokyo(p, red_here, rank_here=None):
         apply_pattern_bonus(scored_data, horses, pace_speed_list, p.get("horse_patterns"))
 
     ai_out_clean, grades = format_deterministic_evaluation(horses, p["cyokyo"], scored_data, p["danwa"])
-    grades = finalize_grades(grades, horses, scored_data, p["rank_locks"], p.get("place_name"))
+    grades = finalize_grades(grades, horses, scored_data, p["rank_locks"], p.get("place_name"), p.get("header1", ""))
 
     ai_out_clean = _apply_final_grades_to_ai_detail(ai_out_clean, grades)
     ai_out_clean = ensure_race_content_in_ai_detail(ai_out_clean, horses)
@@ -7455,13 +7455,33 @@ def restrict_e_grades(grades, totals, powers):
         if grade != "E":
             continue
         power = powers.get(name)
-        if not (complete and 0 <= totals[name] <= 15
+        # P0・1では20点まで拡張。P不明や交流戦はEにしない。
+        ceiling = 20 if power in (0, 1) else 15
+        if not (complete and 0 <= totals[name] <= ceiling
                 and power is not None and 0 <= power <= 3):
             result[name] = "D"
     return result
 
 
-def finalize_grades(grades, horses, scores, locks, place=None):
+def debut_grades(totals):
+    """新馬戦は総合点の順位で評価する。単独トップだけS、同点は同順位。"""
+    result = {}
+    for name, value in totals.items():
+        rank = 1 + sum(s > value for s in totals.values())
+        if rank == 1 and len(totals) >= 4 and sum(s == value for s in totals.values()) == 1:
+            result[name] = "S"
+        elif rank <= 3:
+            result[name] = "A"
+        elif rank <= 5:
+            result[name] = "B"
+        elif rank <= 7:
+            result[name] = "C"
+        else:
+            result[name] = "D"
+    return result
+
+
+def finalize_grades(grades, horses, scores, locks, place=None, race_title=""):
     """初回と調教順位の反映後で同じ判定を行う。騎手P差は既に点数に反映済み。"""
     # 騎手選択処理が表示Pを書き換える前に、発走前の現騎手Pだけを読む。
     totals, powers = {}, {}
@@ -7475,6 +7495,11 @@ def finalize_grades(grades, horses, scores, locks, place=None):
         m = re.search(r"(?<!前)P:(\d+)", horse.get("power") or horse.get("display_power") or "")
         if m:
             powers[name] = int(m.group(1))
+    # 単なる履歴取得漏れで新馬戦に切り替えない。
+    if totals and totals.keys() == grades.keys() and is_debut_race(race_title):
+        for u in horses:
+            scores.get(str(u), scores.get(u))["grade_reasons"] = ["新馬戦・総合点順位"]
+        return debut_grades(totals)
     direct = apply_internal_rank_locks(grades, locks)
     chosen = adjust_grades_by_jockey_choices(direct, horses)
     final = apply_score_floor_to_grades(chosen, horses, scores)
@@ -9615,7 +9640,10 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
 
 def is_debut_race(title):
     # 「川崎所属デビュー馬未勝利」は既走馬の競走。
-    return bool(re.search(r"新馬|デビュー戦|デビュー競走", str(title or "")))
+    title = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(title or "")))
+    if re.search(r"デビュー(?:馬)?(?:限定|選抜|未勝利)", title):
+        return False
+    return bool(re.search(r"新馬|デビュー戦|デビュー競走|スパーキングデビュー|ドリームチャレンジ", title))
 
 
 def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_patterns=None,
@@ -11658,7 +11686,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
 
                 # 順序: 素点バンド → 内部ロック(同場の確定勝敗) → 騎手選択 → 点数下限 → S/A保証。
                 # 対戦表は⑥加点で取り込んだので降格パス(adjust_grades_by_matchups)は廃止。
-                grades = finalize_grades(grades, nk_data["horses"], scored_data, rank_locks, place_name)
+                grades = finalize_grades(grades, nk_data["horses"], scored_data, rank_locks, place_name, header1)
 
                 ai_out_clean = _apply_final_grades_to_ai_detail(ai_out_clean, grades)
                 ai_out_clean = ensure_race_content_in_ai_detail(ai_out_clean, nk_data["horses"])
