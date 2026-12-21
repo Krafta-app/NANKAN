@@ -3614,7 +3614,7 @@ def _rebuild_race_with_chokyo(p, red_here, rank_here=None):
         apply_pattern_bonus(scored_data, horses, pace_speed_list, p.get("horse_patterns"))
 
     ai_out_clean, grades = format_deterministic_evaluation(horses, p["cyokyo"], scored_data, p["danwa"])
-    grades = finalize_grades(grades, horses, scored_data, p["rank_locks"])
+    grades = finalize_grades(grades, horses, scored_data, p["rank_locks"], p.get("place_name"))
 
     ai_out_clean = _apply_final_grades_to_ai_detail(ai_out_clean, grades)
     ai_out_clean = ensure_race_content_in_ai_detail(ai_out_clean, horses)
@@ -7428,13 +7428,61 @@ def ensure_top_grade_presence(grades):
     return new_grades
 
 
-def finalize_grades(grades, horses, scores, locks):
+def calibrate_middle_grades(place, grades, totals, powers):
+    """川崎・浦和のB/C境界。点差による素点評価から既に動いた馬は保護する。"""
+    if place not in ("川崎", "浦和") or not totals or grades.keys() != totals.keys():
+        return grades
+    raw = _rank_from_totals(list(totals.items()))
+    result = grades.copy()
+    for name, grade in grades.items():
+        power = powers.get(name)
+        if grade != raw[name] or power is None:
+            continue
+        if grade == "C" and power >= 10:
+            result[name] = "B"
+        elif grade == "B" and power < 7:
+            # 5位同点は全頭維持し、馬番や入力順で分けない。
+            if sum(v > totals[name] for v in totals.values()) >= 5:
+                result[name] = "C"
+    return result
+
+
+def restrict_e_grades(grades, totals, powers):
+    """既存の救済後もEの馬だけを絞る。対象なしのレースも許容する。"""
+    complete = len(totals) >= 10 and grades.keys() == totals.keys()
+    result = grades.copy()
+    for name, grade in grades.items():
+        if grade != "E":
+            continue
+        power = powers.get(name)
+        if not (complete and 0 <= totals[name] <= 15
+                and power is not None and 0 <= power <= 3):
+            result[name] = "D"
+    return result
+
+
+def finalize_grades(grades, horses, scores, locks, place=None):
     """初回と調教順位の反映後で同じ判定を行う。騎手P差は既に点数に反映済み。"""
+    # 騎手選択処理が表示Pを書き換える前に、発走前の現騎手Pだけを読む。
+    totals, powers = {}, {}
+    for u, horse in horses.items():
+        sc = scores.get(str(u), scores.get(u))
+        if not sc or not sc.get("jockey_p_enabled", True):
+            totals.clear()
+            break
+        name = _norm_horse_name(horse.get("name", ""))
+        totals[name] = _deterministic_total(sc)
+        m = re.search(r"(?<!前)P:(\d+)", horse.get("power") or horse.get("display_power") or "")
+        if m:
+            powers[name] = int(m.group(1))
     direct = apply_internal_rank_locks(grades, locks)
     chosen = adjust_grades_by_jockey_choices(direct, horses)
     final = apply_score_floor_to_grades(chosen, horses, scores)
     final = apply_e_rescue_floor(final, horses, scores)
     final = ensure_top_grade_presence(final)
+    previous = final
+    middle = calibrate_middle_grades(place, previous, totals, powers)
+    final = restrict_e_grades(middle, totals, powers)
     for u, horse in horses.items():
         sc = scores.get(str(u), scores.get(u))
         if sc is None:
@@ -7445,6 +7493,10 @@ def finalize_grades(grades, horses, scores, locks):
             reasons.append("直接対決")
         if chosen.get(name) != direct.get(name):
             reasons.append("前走騎手が他馬に騎乗")
+        if final.get(name) != middle.get(name):
+            reasons.append("E基準対象外")
+        elif final.get(name) != previous.get(name):
+            reasons.append("騎手P10以上" if final[name] == "B" else "6位以下・騎手P7未満")
         sc["grade_reasons"] = reasons
     return final
 
@@ -11606,7 +11658,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
 
                 # 順序: 素点バンド → 内部ロック(同場の確定勝敗) → 騎手選択 → 点数下限 → S/A保証。
                 # 対戦表は⑥加点で取り込んだので降格パス(adjust_grades_by_matchups)は廃止。
-                grades = finalize_grades(grades, nk_data["horses"], scored_data, rank_locks)
+                grades = finalize_grades(grades, nk_data["horses"], scored_data, rank_locks, place_name)
 
                 ai_out_clean = _apply_final_grades_to_ai_detail(ai_out_clean, grades)
                 ai_out_clean = ensure_race_content_in_ai_detail(ai_out_clean, nk_data["horses"])

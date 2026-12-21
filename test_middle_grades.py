@@ -1,0 +1,61 @@
+import unittest
+import keiba_bot as kb
+
+
+class MiddleGradeTest(unittest.TestCase):
+    def setUp(self):
+        self.points = dict(zip("甲乙丙丁戊己庚辛壬癸", [60,58,55,53,49,49,48,47,37,22]))
+        self.grades = kb._rank_from_totals(list(self.points.items()))
+        self.power = dict(zip(self.points, [1,2,3,4,6,6,6,7,10,15]))
+
+    def test_boundary_and_tied_fifth(self):
+        for place in ("川崎","浦和"):
+            new = kb.calibrate_middle_grades(place,self.grades,self.points,self.power)
+            self.assertEqual(new, dict(self.grades, 庚="C", 壬="B"))
+            self.assertEqual(self.grades["庚"], "B")
+            self.assertEqual(self.grades["壬"], "C")
+
+    def test_preserve_previous_adjustments(self):
+        grades = dict(self.grades, 辛="C", 壬="D")
+        self.assertEqual(kb.calibrate_middle_grades("川崎",grades,self.points,{"辛":15,"壬":15}), grades)
+        for place in ("大井","船橋",None):
+            self.assertEqual(kb.calibrate_middle_grades(place,grades,self.points,self.power), grades)
+
+    def test_final_and_missing_current_power(self):
+        horses = {str(i):dict(name=name, power=f"P:{self.power[name]}")
+                  for i,name in enumerate(self.points,1)}
+        scores = {u:dict(score_5=self.points[h["name"]]) for u,h in horses.items()}
+        horses["9"]["power"] = "P:不明(前P:15)"
+        self.assertEqual(kb.finalize_grades(self.grades,horses,scores,[],"浦和"),
+                         dict(self.grades, 庚="C"))
+        horses["9"]["power"] = "P:10"
+        self.assertEqual(kb.finalize_grades(self.grades,horses,scores,[],"川崎"),
+                         dict(self.grades, 庚="C", 壬="B"))
+        self.assertEqual(scores["9"]["grade_reasons"], ["騎手P10以上"])
+        scores["1"]["jockey_p_enabled"] = False
+        self.assertEqual(kb.finalize_grades(self.grades,horses,scores,[],"川崎"), self.grades)
+
+
+class StrictEGradeTest(unittest.TestCase):
+    def test_cutoffs_and_missing(self):
+        grades = dict.fromkeys(range(10), "E")
+        grades[9] = "D"
+        points = dict.fromkeys(grades, 15)
+        points[1] = 16
+        powers = {0:3, 1:3, 2:4, 3:0, 4:-1, 9:0}
+        result = kb.restrict_e_grades(grades, points, powers)
+        self.assertEqual([i for i,g in result.items() if g=="E"], [0,3])
+        self.assertEqual(grades[1],"E")
+        for m in (grades, {i:"E" for i in range(9)}):
+            self.assertNotIn("E", kb.restrict_e_grades(m, dict.fromkeys(range(9),10), powers).values())
+
+    def test_existing_rescue_and_exchange(self):
+        horses = {str(i):dict(name=f"馬{i}",power="P:3") for i in range(10)}
+        scores = {i:dict(score_5=70 if i=="0" else 14) for i in horses}
+        grades = kb._rank_from_totals([(h["name"],scores[i]["score_5"]) for i,h in horses.items()])
+        scores["1"]["common_speed_rank"] = 3
+        final = kb.finalize_grades(grades,horses,scores,[],"浦和")
+        self.assertEqual(final["馬1"], "D")
+        self.assertEqual(final["馬2"], "E")
+        scores["2"]["jockey_p_enabled"] = False
+        self.assertNotIn("E",kb.finalize_grades(grades,horses,scores,[],"浦和").values())
