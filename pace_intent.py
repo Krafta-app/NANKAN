@@ -69,7 +69,19 @@ def intent(comment):
     return 0
 
 
-def order_front(runners, horses, comments, patterns, distance):
+def urawa_lead_switch(leader_positions, follower_positions):
+    """直近順の有効な序盤位置で判定。後方にいたという根拠が2走分必要。"""
+    return (len(leader_positions) >= 2 and min(leader_positions[:2]) >= 3
+            and 1 in follower_positions[:2])
+
+
+def _recent_positions(runner):
+    positions = [first(row.get('pas')) for row in runner.get('hist', [])[:5]
+                 if isinstance(row, dict)]
+    return [pos for pos in positions if pos > 0][:2]
+
+
+def order_front(runners, horses, comments, patterns, distance, *, course=""):
     speeds = [p['raw_speed_avg'] for p in runners if p.get('raw_speed_avg',0)>0]
     typical = median(speeds) if speeds else 0
     for p in runners:
@@ -77,6 +89,10 @@ def order_front(runners, horses, comments, patterns, distance):
         horse = horses[num]
         pattern = (patterns or {}).get(horse.get('uma_id')) or {}
         plan = intent(comments.get(str(num), comments.get(num,'')))
+        p.pop("solo_column", None)
+        p.pop("urawa_lead_note", None)
+        p["lead_plan"] = plan
+        p["prefers_second"] = plan == 0 and pattern.get("番手") == "◯" and pattern.get("逃げ") == "✕"
         runs = [(first(x.get('pas')), first(x.get('rank'))) for x in p['hist'][:5] if isinstance(x,dict)]
         runs = [(pos,r) for pos,r in runs if pos]
         weight = [1/(1+.35*j) for j in range(len(runs))]
@@ -131,4 +147,12 @@ def order_front(runners, horses, comments, patterns, distance):
         pace,why = 'やや速いペース','先手を取れる馬が接近。並びかければ序盤が速まる想定。'
     else:
         pace,why = 'ミドルペース','主張が重なりにくく、早めに隊列が決まる想定。'
+    if (course == "浦和" and len(runners) >= 2 and lead["lead_plan"] <= 0
+            and second["lead_plan"] >= 0 and not second["prefers_second"]
+            and urawa_lead_switch(_recent_positions(lead), _recent_positions(second))):
+        runners[:2] = [second, lead]
+        lead.pop("solo_column", None)
+        second["solo_column"] = True
+        second["urawa_lead_note"] = "浦和補正：通過順のある直近2走で先頭経験のある馬を、2走とも序盤3番手以下だった馬より優先。"
+        rival = lead
     return pace,why,rival

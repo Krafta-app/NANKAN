@@ -2910,7 +2910,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261217_grade1"
+SCORE_POLICY_VERSION = "v20261222_e279_urawa"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -6883,6 +6883,8 @@ def calculate_horse_scores(
             print(f"  [NAR CSV] 能力材料の作成に失敗: {exc}")
             ability_feats = {}
 
+    e_day = speed_as_of.date() if hasattr(speed_as_of, "date") else speed_as_of
+    e_history = nar_bridge.history() if nar_bridge is not None and e_day else None
     scored_data = {}
     for umaban, horse_data in horses_data.items():
         flags = []
@@ -7195,6 +7197,7 @@ def calculate_horse_scores(
             "common_speed_jra_exchange_bonus": speed_info.get("jra_exchange_bonus", 0),
             "common_speed_current_day_variant": speed_info.get("current_day_variant"),
             "has_no_relative": has_no_relative,
+            "e_recent_starts": _e_recent_starts(e_history, horse_data.get("name", ""), e_day),
             "jockey_p_enabled": not is_jra_exchange,
             "is_newcomer": is_newcomer,
             "tataki_second": bool(tataki_second),
@@ -7447,7 +7450,22 @@ def calibrate_middle_grades(place, grades, totals, powers):
     return result
 
 
-def restrict_e_grades(grades, totals, powers):
+def _e_recent_starts(history, name, day):
+    """当日より前の南関完走3走。通過順欠損は0として残し、古い走で補わない。"""
+    starts = []
+    if history is None or day is None:
+        return starts
+    for run in history.horse_runs(_norm_horse_name(name), before=day, places=("浦和", "川崎", "大井", "船橋")):
+        if not run.rank:
+            continue
+        first = str(run.pas or "").split("-")[0].strip()
+        starts.append((run.rank, int(first) if first.isdecimal() else 0))
+        if len(starts) == 3:
+            break
+    return starts
+
+
+def restrict_e_grades(grades, totals, powers, starts=None):
     """既存の救済後もEの馬だけを絞る。対象なしのレースも許容する。"""
     complete = len(totals) >= 10 and grades.keys() == totals.keys()
     result = grades.copy()
@@ -7455,10 +7473,16 @@ def restrict_e_grades(grades, totals, powers):
         if grade != "E":
             continue
         power = powers.get(name)
-        # P0・1では20点まで拡張。P不明や交流戦はEにしない。
-        ceiling = 20 if power in (0, 1) else 15
-        if not (complete and 0 <= totals[name] <= ceiling
-                and power is not None and 0 <= power <= 3):
+        score = totals.get(name, -1)
+        if not complete or power is None or power < 0 or score < 0:
+            result[name] = "D"
+            continue
+        recent = (starts or {}).get(name, [])[:3]
+        base = power <= 3 and score <= (20 if power <= 1 else 15)
+        low = power <= 6 and score <= 10
+        weak = (power <= 3 and score <= 30 and len(recent) == 3
+                and all(rank >= 6 and pos >= 4 for rank, pos in recent))
+        if not (base or low or weak):
             result[name] = "D"
     return result
 
@@ -7484,13 +7508,14 @@ def debut_grades(totals):
 def finalize_grades(grades, horses, scores, locks, place=None, race_title=""):
     """初回と調教順位の反映後で同じ判定を行う。騎手P差は既に点数に反映済み。"""
     # 騎手選択処理が表示Pを書き換える前に、発走前の現騎手Pだけを読む。
-    totals, powers = {}, {}
+    totals, powers, starts = {}, {}, {}
     for u, horse in horses.items():
         sc = scores.get(str(u), scores.get(u))
         if not sc or not sc.get("jockey_p_enabled", True):
             totals.clear()
             break
         name = _norm_horse_name(horse.get("name", ""))
+        starts[name] = sc.get("e_recent_starts") or []
         totals[name] = _deterministic_total(sc)
         m = re.search(r"(?<!前)P:(\d+)", horse.get("power") or horse.get("display_power") or "")
         if m:
@@ -7507,7 +7532,7 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title=""):
     final = ensure_top_grade_presence(final)
     previous = final
     middle = calibrate_middle_grades(place, previous, totals, powers)
-    final = restrict_e_grades(middle, totals, powers)
+    final = restrict_e_grades(middle, totals, powers, starts)
     for u, horse in horses.items():
         sc = scores.get(str(u), scores.get(u))
         if sc is None:
@@ -10200,7 +10225,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
 
     predictions.sort(key=final_sort_key)
     with_corners = [p for p in predictions if p["has_corner_data"]]
-    pace, explanation, rival = order_front(with_corners, horses_data, danwa_data, horse_patterns, curr_dist)
+    pace, explanation, rival = order_front(with_corners, horses_data, danwa_data, horse_patterns, curr_dist, course=current_place)
     hana_winner_umaban = str(with_corners[0]["umaban"])
     with_corners = _corner_order_from_history(with_corners, current_place, curr_dist, len(predictions))
     def horse_label(h):
@@ -10211,7 +10236,9 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     if len(with_corners) >= 2:
         second = with_corners[1]
         front_notes.append(f"\n番手候補は{horse_label(second)}。\n{second['front_reason']}。")
-        if leader["front_score"] - rival["front_score"] < 1:
+        if leader.get("urawa_lead_note"):
+            front_notes.append("\n" + leader["urawa_lead_note"])
+        elif leader["front_score"] - rival["front_score"] < 1:
             front_notes.append(f"\n先手は僅差。出脚次第で{horse_label(rival)}がハナ。")
     unknown = [horse_label(p) for p in predictions if not p["has_corner_data"]]
     if unknown:

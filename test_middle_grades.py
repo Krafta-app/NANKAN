@@ -87,3 +87,17 @@ class DebutGradeTest(unittest.TestCase):
         for title, expected in [("浦和デビュー選抜馬","AAAAAAAA"), ("２歳新馬","SAABBCCD")]:
             actual = kb.finalize_grades(grades,horses,scores,[],"浦和",title)
             self.assertEqual(list(actual.values()),list(expected))
+
+
+class RelaxedETest(unittest.TestCase):
+    def test_limits(self):
+        grades = dict.fromkeys(range(10), "E")
+        grades[9] = "D"
+        scores = dict(enumerate([10,11,10,30,31,30,30,30,30,10]))
+        powers = dict(enumerate([6,6,7,3,3,4,3,3,3,1]))
+        starts = {i: [(6,4)] * 3 for i in grades}
+        starts[6].pop()
+        starts[7][0] = (6,3)
+        starts[8][2] = (5,4)
+        result = kb.restrict_e_grades(grades, scores, powers, starts)
+        self.assertEqual([i for i in grades if result[i] == "E"], [0,3])

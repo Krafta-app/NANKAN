@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       today_program:
-        description: '当日分を再生成する場合のみ発走前に開催IDを指定（空欄なら通常通り翌日）'
+        description: '当日・翌日分を再生成する場合のみ発走前に開催IDを指定（空欄なら通常通り翌日）'
         type: string
         required: false
       check_only:
@@ -53,7 +53,7 @@ jobs:
         run: python tools/cloud_update_state.py download
       - name: テスト
         run: |
-          python -m unittest test_nankan_http test_auto_update test_relative_training_rules test_exchange_race test_score_leader -q
+          python -m unittest test_nankan_http test_auto_update test_relative_training_rules test_exchange_race test_score_leader test_middle_grades test_urawa_front -q
           node vercel_site/test_nankan_source.js
       - name: 対象開催を確認して更新
         run: |
