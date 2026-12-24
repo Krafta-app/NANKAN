@@ -25,6 +25,7 @@ from urllib3.util.retry import Retry
 from urllib.parse import urljoin
 import networkx as nx
 from race_condition import apply_condition
+from race_confidence import coverage, race_cautions
 import exchange_race
 
 try:
@@ -2910,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261222_e279_urawa"
+SCORE_POLICY_VERSION = "v20261224_race_cautions"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -10382,6 +10383,21 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
     leader = _score_leader_line(horses_data, scored_data)
     if leader:
         eval_text += "\n" + leader
+        field = []
+        for grade, numbers in rank_map.items():
+            for u in numbers:
+                score = scored_data[str(u)]
+                power = re.search(r"(?<!前)P:(\d+)", horses_data[u].get("display_power") or "")
+                field.append((grade, _deterministic_total(score),
+                              int(power[1]) if power else None, score.get("days_since_start")))
+        confidence = coverage(field)
+        if confidence:
+            eval_text += "\n" + confidence.line()
+            ranked = sorted(field, key=lambda row: -row[1])
+            gap = ranked[0][1] - ranked[1][1]
+            cautions = race_cautions(current_course, confidence, gap, ranked[0][0])
+            if cautions:
+                eval_text += "\n予想判断　" + "／".join(cautions)
         note = _grade_summary(grades, horses_data, scored_data)
         if note:
             eval_text += "\n" + note
@@ -10824,7 +10840,7 @@ def generate_html_output(year, month, day, place_name, r_num, header1, pace_text
 
     <div class="sticky-top">
         <div class="header"><h2>{year}/{month}/{day} {place_name}{r_num}R</h2><p>{html.escape(header1)}</p></div>
-        <div class="eval-bar">{format_rank_text(eval_list_text.replace(chr(10), "　")).replace('[[R]]', '<span class="chokyo-red">').replace('[[/R]]', '</span>').replace('[[SMALL]]', '<small class="chokyo-detail">').replace('[[/SMALL]]', '</small>')}</div>
+        <div class="eval-bar">{format_rank_text(eval_list_text.replace('上位評価の信頼度', 'B以上のカバー度').replace(chr(10), "　")).replace('[[R]]', '<span class="chokyo-red">').replace('[[/R]]', '</span>').replace('[[SMALL]]', '<small class="chokyo-detail">').replace('[[/SMALL]]', '</small>')}</div>
         <div class="tabs">
             <button class="tab-button active" onclick="openTab(event, 'tab-pace')">展開</button>
             <button class="tab-button" onclick="openTab(event, 'tab-speed-index')">指数</button>

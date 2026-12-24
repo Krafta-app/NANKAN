@@ -16,7 +16,7 @@ const state = {
   oddsSort: "odds",
   fullRaceLoadingKey: "",
   view: "list",                 // "list"（レース一覧）| "race"（予想）
-  sortMode: readStoredSortMode(), // "race"（レース順）| "conf"（信頼度が高い順）
+  sortMode: readStoredSortMode(), // "race"（レース順）| "conf"（B以上のカバー度順）
   nerai: {},                    // race_key -> { isTarget, count, ... }
   neraiReq: "",                 // 直近に投げた狙い判定リクエストの識別子（stale判定用）
   neraiTimer: 0,
@@ -393,7 +393,7 @@ function parsePrediction(detail) {
   const patterns = detail?.patterns || {};
 
   const result = {
-    evalText: race.eval_list_text || "",
+    evalText: evaluationWithCautions(race),
     evalGradeByUma: evalGradesByUma(race.eval_list_text || ""),
     paceEl: null, speedEl: null, indexEl: null, aiEl: null, matchEl: null,
     umaMap: {},          // umaban -> { name, uma_id, noteText }
@@ -453,7 +453,7 @@ function raceHasMemo(race) {
 }
 
 // レース一覧ボード。レース順＝競馬場ごとの列（横並び・横スクロール）、
-// 信頼度順＝全レースを信頼度が高い順に並べた1列。
+// 信頼度順＝全レースをB以上のカバー度順に並べた1列。
 function renderRaceBoard() {
   if (!state.races.length) {
     els.raceRail.className = "race-board";
@@ -486,7 +486,7 @@ function renderGroupedBoard(races) {
   els.raceRail.replaceChildren(...cols);
 }
 
-// 信頼度が高い順の1列。同点は競馬場名→R番号で安定させる。各行に競馬場も表示する。
+// B以上のカバー度順の1列。同点は競馬場名→R番号で安定させる。各行に競馬場も表示する。
 function renderFlatBoard(races) {
   const list = [...races].sort((a, b) => {
     const d = confidenceScore(b) - confidenceScore(a);
@@ -499,7 +499,7 @@ function renderFlatBoard(races) {
   col.className = "track-col is-flatcol";
   const head = document.createElement("div");
   head.className = "track-col-head";
-  head.innerHTML = `<div class="tch-place">信頼度が高い順<span class="tch-kaisai">${list.length}R</span></div>`;
+  head.innerHTML = `<div class="tch-place">B以上のカバー度順<span class="tch-kaisai">${list.length}R</span></div>`;
   col.appendChild(head);
   const body = document.createElement("div");
   body.className = "track-col-body";
@@ -551,17 +551,22 @@ function buildRaceRow(race, { showPlace }) {
 
   const conf = raceConfidence(race);
   const confBadge = conf
-    ? `<span class="rb-conf ${conf.cls}" title="上位評価の信頼度（B以上で3着以内を占める目安）">信頼度 ${conf.level} ${conf.score}点</span>`
+    ? `<span class="rb-conf ${conf.cls}" title="B以上で3着以内を占める目安。最高点馬の勝率とは別です">B以上カバー ${conf.level} ${conf.score}点</span>`
     : "";
   const counts = tierCounts(race);
   let axis = "";
-  if ((counts.S || 0) + (counts.A || 0) === 1) {
+  const warnings = raceCautions(race);
+  if (warnings.length) {
+    axis = warnings.map(note =>
+      `<span class="rl-axis rl-caution" title="${escapeHtml(note)}">${escapeHtml(note.split("（")[0])}</span>`
+    ).join("");
+  } else if ((counts.S || 0) + (counts.A || 0) === 1) {
     axis = conf?.level === "低"
-      ? '<span class="rl-axis rl-axis-pick" title="信頼度は低でも、S・A評価は合計1頭。軸候補に注目">軸評価</span>'
+      ? '<span class="rl-axis rl-axis-pick" title="B以上のカバー度は低く、S・A評価は合計1頭">軸評価</span>'
       : '<span class="rl-axis" title="S・A評価が合計1頭">単独軸</span>';
   }
   const info = state.nerai[race.race_key];
-  const neraiBadge = info?.isTarget
+  const neraiBadge = !warnings.length && info?.isTarget
     ? `<span class="rb-nerai" title="同競馬場での対戦やS/A同士の直接対決に該当する馬が${info.count}頭 → 狙いやすいレース">狙</span>`
     : "";
 
@@ -704,6 +709,46 @@ function tierCounts(race) {
     counts[m[1]] = (counts[m[1]] || 0) + n;
   }
   return counts;
+}
+
+// 保存済みの予想も発走前の評価欄だけで判定。race_confidence.race_cautions と共通。
+function raceCautions(race) {
+  if (!["浦和", "大井"].includes(race.place_name)) return [];
+  const text = race.eval_list_text || "";
+  const stored = text.match(/^予想判断　(.+)$/m);
+  if (stored) return stored[1].split("／");
+  const conf = raceConfidence(race);
+  const leader = text.match(/^最高点 \[(\d+)\].*（次点と(\d+)点差）/m);
+  const tied = /^最高点（同点）/m.test(text);
+  if (!conf || (!leader && !tied)) return [];
+  const grades = evalGradesByUma(text.split("\n")[0]);
+  const gap = tied ? 0 : Number(leader[2]);
+  const notes = [];
+  if (gap > 0 && ["B","C","D","E"].includes(grades[leader[1]])) {
+    notes.push("軸再考（最高点馬がB以下）");
+  } else if (gap <= 4) {
+    notes.push(`1着固定注意（${gap ? `次点と${gap}点差` : "首位同点"}）`);
+  } else if (conf.level === "高") {
+    notes.push("1着固定注意（B以上の層が厚い）");
+  }
+  if (Object.keys(grades).length >= 12 && conf.level === "低") {
+    const label = race.place_name === "大井" ? "三連複見送り候補" : "相手難";
+    notes.push(`${label}（12頭以上・B以上のカバー度低）`);
+  }
+  return notes;
+}
+
+function evaluationWithCautions(race) {
+  const lines = (race.eval_list_text || "").split("\n");
+  const i = lines.findIndex(line => line.startsWith("上位評価の信頼度"));
+  if (i >= 0) {
+    const notes = raceCautions(race);
+    if (notes.length && !lines.some(line => line.startsWith("予想判断　"))) {
+      lines.splice(i + 1, 0, "予想判断　" + notes.join("／"));
+    }
+    lines[i] = lines[i].replace("上位評価の信頼度", "B以上のカバー度");
+  }
+  return lines.join("\n");
 }
 
 // 「狙」判定を /api/nerai から取得し、一覧のバッジへ反映する。
@@ -1054,7 +1099,8 @@ function renderEval() {
     .filter((line) => line.trim());
   for (const line of lines) {
     const row = document.createElement("div");
-    row.className = "eval-line";
+    row.className = line.startsWith("最高点") ? "eval-line score-leader" : "eval-line";
+    if (line.startsWith("予想判断　")) row.classList.add("rl-caution");
     row.innerHTML = evalLineHtml(line, noted);
     wrap.appendChild(row);
   }

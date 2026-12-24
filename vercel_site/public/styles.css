@@ -1922,6 +1922,14 @@ textarea {
   white-space: nowrap;
 }
 
+.rl-axis.rl-caution, .eval-line.rl-caution {
+  color: #8a4207;
+  background: #fff4dc;
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-weight: 700;
+}
+
 .rl-axis-pick {
   background: #e8f1fb;
   border: 1px solid #99bde2;
@@ -2022,4 +2030,12 @@ textarea {
   .race-nav {
     margin-left: auto;
   }
+}
+
+.eval-line.score-leader {
+  background: #e2f5ed;
+  color: #104e3b;
+  border-left: 3px solid #198362;
+  padding: 5px 9px;
+  font-weight: 700;
 }
