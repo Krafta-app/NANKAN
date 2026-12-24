@@ -2012,9 +2012,34 @@ textarea {
 
 /* スマホ幅では1画面に最大2列（南関は基本1場開催、多くても2場開催）。 */
 @media (max-width: 620px) {
-  .track-col {
-    flex-basis: 46vw;
-    max-width: 46vw;
+  .is-grouped:not(.is-single) .track-col {
+    flex-basis: calc(50% - 6px);
+    max-width: calc(50% - 6px);
+  }
+  .is-grouped:not(.is-single) .rl-row {
+    padding: 8px 6px;
+    gap: 6px;
+  }
+  .is-grouped:not(.is-single) .rl-num {
+    min-width: 28px;
+    height: 29px;
+    padding: 0 3px;
+    font-size: 12px;
+  }
+  .is-grouped:not(.is-single) .rl-line1 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px;
+  }
+  .is-grouped:not(.is-single) .rl-line1 .rl-flex {
+    display: none;
+  }
+  .is-grouped:not(.is-single) .rb-conf {
+    grid-column: 1 / -1;
+    justify-self: start;
+    white-space: normal;
+    padding: 1px 4px;
+    font-size: 10px;
   }
   .track-col.is-flatcol {
     flex-basis: min(420px, 92vw);
