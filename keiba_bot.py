@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261224_race_cautions"
+SCORE_POLICY_VERSION = "v20261225_corner"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -9540,6 +9540,7 @@ def _corner_order_from_history(runners, course, distance, field_size):
 
 
 from pace_intent import apply_rider_profiles, intent, order_front
+import corner_model
 
 
 def _corner_columns(runners):
@@ -9641,6 +9642,7 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
 
         facts = [f"直近の通過順がある{len(corners)}走の最初の位置は"
                  + "・".join(str(pos) for _, pos in corners) + "番手"]
+        facts.extend(p.get("corner_notes", ()))
         if p.get("rider_note"):
             facts.append(p["rider_note"])
         if p.get("central_adjustment", 0) > 0:
@@ -9676,6 +9678,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                         chokyo_front_umabans=None, race_title=""):
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
+    horses_data = {u: h for u, h in horses_data.items() if not h.get("scratched")}
     central, local = exchange_race.field(horses_data)
     mixed = bool(central and local)
     predictions = []
@@ -10232,19 +10235,48 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     def horse_label(h):
         return f"{_circled_num(h['umaban'])}{h['name']}"
 
-    leader = with_corners[0]
-    front_notes = [f"ハナ候補は{horse_label(leader)}。\n{leader['front_reason']}。"]
-    if len(with_corners) >= 2:
-        second = with_corners[1]
-        front_notes.append(f"\n番手候補は{horse_label(second)}。\n{second['front_reason']}。")
-        if leader.get("urawa_lead_note"):
-            front_notes.append("\n" + leader["urawa_lead_note"])
-        elif leader["front_score"] - rival["front_score"] < 1:
-            front_notes.append(f"\n先手は僅差。出脚次第で{horse_label(rival)}がハナ。")
-    unknown = [horse_label(p) for p in predictions if not p["has_corner_data"]]
-    if unknown:
-        front_notes.append(f"{'、'.join(unknown)}は通過順不足で候補比較の対象外。")
-    
+    projected = {} if mixed else corner_model.project(
+        horses_data, danwa_data, horse_patterns, curr_dist, current_place, prior=hana_winner_umaban)
+    if projected and set(projected) == {p["umaban"] for p in with_corners}:
+        with_corners = [pred_by_umaban[u] for u in projected]
+        leader, second = with_corners[:2]
+        hana_winner_umaban = str(leader["umaban"])
+        for index, p in enumerate(with_corners, 1):
+            result = projected[p["umaban"]]
+            p.update(est_pos=index, solo_column=index == 1, stalk=result["stalk"],
+                     corner_notes=result["notes"])
+            p.pop("hana_probability", None)
+            p.pop("urawa_lead_note", None)
+        for item in speed_data_list:
+            if item["umaban"] in projected:
+                item["est_pos"] = pred_by_umaban[item["umaban"]]["est_pos"]
+        front_notes = [f"ハナ候補は{horse_label(leader)}。\n番手候補は{horse_label(second)}。"]
+        next_lead = max(with_corners[1:], key=lambda p: projected[p["umaban"]]["lead"])
+        if projected[hana_winner_umaban]["lead"] - projected[next_lead["umaban"]]["lead"] < .4:
+            front_notes.append(f"\n先手は僅差。{horse_label(next_lead)}もハナ候補。")
+        for candidate in with_corners[1:]:
+            if projected[candidate["umaban"]]["recovery"]:
+                front_notes.append(f"\n発馬が決まれば{horse_label(candidate)}の逃げも。近走で先頭から複数回好走。")
+                break
+        front_notes.append("\n\n◆前5頭（想定順） " + " → ".join(
+            horse_label(p) for p in with_corners[:5]))
+        unknown = [horse_label(p) for p in predictions if not p["has_corner_data"]]
+        if unknown:
+            front_notes.append("\n比較保留（通過順なし） " + "・".join(unknown))
+    else:
+        leader = with_corners[0]
+        front_notes = [f"ハナ候補は{horse_label(leader)}。\n{leader['front_reason']}。"]
+        if len(with_corners) >= 2:
+            second = with_corners[1]
+            front_notes.append(f"\n番手候補は{horse_label(second)}。\n{second['front_reason']}。")
+            if leader.get("urawa_lead_note"):
+                front_notes.append("\n" + leader["urawa_lead_note"])
+            elif leader["front_score"] - rival["front_score"] < 1:
+                front_notes.append(f"\n先手は僅差。出脚次第で{horse_label(rival)}がハナ。")
+        unknown = [horse_label(p) for p in predictions if not p["has_corner_data"]]
+        if unknown:
+            front_notes.append(f"{'、'.join(unknown)}は通過順不足で候補比較の対象外。")
+
     def _danwa_for_umaban(umaban):
         return danwa_data.get(str(umaban), danwa_data.get(umaban, ""))
 
@@ -11588,7 +11620,9 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                 full_prompt = header + "\n\n" + "\n\n".join(horse_texts)
 
                 # 出走各馬の好走パターン(ユーザーメモ)を取得（採点±5と展開の小表示に使用）
-                apply_rider_profiles(nk_data["horses"], datetime(int(year), int(month), int(day)).date())
+                race_day = datetime(int(year), int(month), int(day)).date()
+                apply_rider_profiles(nk_data["horses"], race_day)
+                corner_model.attach_past_times(nk_data["horses"], race_day)
                 horse_patterns = _fetch_horse_patterns(nk_data["horses"])
 
                 if mode == "raw":

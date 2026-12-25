@@ -45,6 +45,7 @@ def apply_rider_profiles(horses, day):
     pool = Counter({k: v[0][0]+v[1][0] for k,v in table.items()})
     for h in horses.values():
         h.pop('early_rider', None)
+        h.pop('early_rider_rates', None)
         last = first(((h.get('hist') or [{}])[0] or {}).get('pas'))
         key = n._resolve_short_name(h.get('jockey') or '', pool)
         if not last or key not in table:
@@ -54,6 +55,8 @@ def apply_rider_profiles(horses, day):
         if rides < 12:
             continue
         total, base, back = totals[i]
+        h['early_rider_rates'] = ((leads - rides*base/total)/(rides+35),
+                                  (rides*back/total - held)/(rides+35))
         delta = ((leads - rides*base/total) - .35*(held - rides*back/total))/(rides+35)
         kind = '前走2番手以内' if i else '前走3番手以下'
         note = f"{h['jockey']}騎手（南関・{kind}の馬で{rides}走中、先頭{leads}回、4番手以下{held}回）"

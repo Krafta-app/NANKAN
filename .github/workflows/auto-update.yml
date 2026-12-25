@@ -53,7 +53,7 @@ jobs:
         run: python tools/cloud_update_state.py download
       - name: テスト
         run: |
-          python -m unittest test_nankan_http test_auto_update test_relative_training_rules test_exchange_race test_score_leader test_middle_grades test_urawa_front -q
+          python -m unittest test_nankan_http test_auto_update test_relative_training_rules test_exchange_race test_score_leader test_middle_grades test_urawa_front test_corner_model -q
           node vercel_site/test_nankan_source.js
       - name: 対象開催を確認して更新
         run: |
