@@ -850,14 +850,7 @@ function stableRows(text) {
   for (const [,num,name,raw] of String(text||"").matchAll(pattern)) {
     const note = raw.trim();
     const has = !["","なし","コメントなし","-"].includes(note);
-    const mark = note.match(/^[○◯〇◎△▲☆×]/)?.[0] || "";
-    const tags = [];
-    for (const [label,re] of [
-      ["先手・位置取り",/逃げ|ハナ|先手|控え|番手|先行|前々|差す競馬/],
-      ["発馬",/スタート|ゲート|出遅れ/],["仕上がり",/仕上|休み明け|叩い|乗り込/],
-      ["距離",/距離|延長|短縮/],["馬場",/馬場|道悪|砂を/]
-    ]) if(re.test(note)) tags.push(label);
-    rows.push({num,name,has,mark,topics:has?(tags.join("・") || "記載あり"):"未収録"});
+    rows.push({num,name,has,comment:has ? raw : "未収録"});
   }
   return rows;
 }
@@ -883,10 +876,10 @@ function renderStable() {
     }
     return tr;
   }
-  line(["馬番・馬名","印","談話の話題","着順"],true);
+  line(["馬番・馬名","厩舎コメント（原文）","着順"],true);
   for (const row of rows) {
     const rank=results.get(row.num);
-    const tr=line([row.num+" "+row.name,row.mark||"—",row.topics,rank?rank+"着":"—"]);
+    const tr=line([row.num+" "+row.name,row.comment,rank?rank+"着":"—"]);
     const button=document.createElement("button");
     button.className="stable-link";
     button.type="button";
@@ -901,7 +894,7 @@ function renderStable() {
   }
   const help=document.createElement("p");
   help.className="stable-help";
-  help.textContent="印は保存された談話の先頭記号です。話題はキーワードによる分類で、作戦の断定やAI評価は含みません。馬名を押すと「出走馬分析」に移動します。";
+  help.textContent="軸馬は最高ランクの馬から選びます。談話の先頭が◎なら＋3点、△なら−3点、その他は補正なし。能力ランクと最高点は変わりません。馬名を押すと「出走馬分析」に移動します。";
   panel.replaceChildren(intro,table,help);
 }
 
@@ -1162,9 +1155,19 @@ function renderEval() {
     .map((line) => line.replace(/^【(?:総合評価|評価一覧)】\s*/, ""))
     .map(filterEvalChokyoLine)
     .filter((line) => line.trim());
+  const picks = state.raceDetail.axis || [];
+  if (picks.length) {
+    const label = picks.length > 1 ? "軸馬候補（同点）" : "軸馬";
+    const summary = picks.map(p => {
+      const delta = p.adjustment > 0 ? "◎＋3" : p.adjustment < 0 ? "△−3" : "補正なし";
+      return "[" + p.n + "]" + p.name + " " + p.axisScore + "点（" + delta + "）";
+    });
+    lines.splice(lines[1]?.startsWith("最高点") ? 2 : 1, 0, label + " " + summary.join(" ／ "));
+  }
   for (const line of lines) {
     const row = document.createElement("div");
     row.className = line.startsWith("最高点") ? "eval-line score-leader" : "eval-line";
+    if (line.startsWith("軸馬")) row.classList.add("axis-pick");
     if (line.startsWith("予想判断　")) row.classList.add("rl-caution");
     row.innerHTML = evalLineHtml(line, noted);
     wrap.appendChild(row);

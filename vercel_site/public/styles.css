@@ -2068,8 +2068,11 @@ textarea {
 .stable-table {width:100%;border-collapse:collapse;font-size:13px;line-height:1.55}
 .stable-table th,.stable-table td {text-align:left;padding:10px 5px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .stable-table th {color:var(--muted);font-size:12px;background:#f8faf5}
-.stable-table :is(th,td):is(:nth-child(2),:last-child) {white-space:nowrap;text-align:center}
-.stable-table td:first-child {font-weight:700;width:43%}
+.stable-table :is(th,td):last-child {white-space:nowrap;text-align:center}
+.stable-table td:first-child {font-weight:700;width:30%}
+.stable-table td:nth-child(2) {white-space:pre-wrap}
+.stable-table td {vertical-align:top}
+.eval-line.axis-pick {color:var(--green);font-weight:800;background:#eaf5ee;padding:5px 8px;border-radius:6px}
 .stable-table .placed td:last-child {color:var(--green);font-weight:800;background:#eaf5ee}
 .stable-help {color:var(--muted);font-size:12px;line-height:1.75;margin:14px 0}
 .stable-link {text-align:left;cursor:pointer;color:var(--green);padding:3px 0;text-decoration:underline;text-underline-offset:3px;font:inherit;border:0;background:transparent}

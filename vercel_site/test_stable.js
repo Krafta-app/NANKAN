@@ -4,8 +4,7 @@ const fn=source.slice(source.indexOf("function stableRows"),source.indexOf("func
 const parse=new Function(fn+";return stableRows")();
 const rows=parse("[1]テスト 騎:例\n話:△ 先手にこだわらない\n[2]テスト二 騎:例\n話:なし\n");
 assert.equal(rows.length,2);
-assert.equal(rows[0].mark,"△");
-assert.equal(rows[0].topics,"先手・位置取り");
-assert.equal(rows[1].has,false);
+assert.equal(rows[0].comment,"△ 先手にこだわらない");
+assert.equal(rows[1].comment,"未収録");
 assert.equal(parse("").length,0);
-assert(!JSON.stringify(rows).includes("こだわらない"));
+assert.equal(parse("[3]例 騎:例\n話:◎【師】  原文 <例>。")[0].comment,"◎【師】  原文 <例>。");

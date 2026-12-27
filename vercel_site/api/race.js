@@ -12,7 +12,7 @@ const {
   supabaseFetch,
 } = require("./_supabase");
 
-const { withScoreLeader } = require("./_scoreLeader");
+const { withScoreLeader, axisPicks } = require("./_scoreLeader");
 
 module.exports = async function handler(req, res) {
   if (handleOptions(req, res)) return;
@@ -36,7 +36,7 @@ module.exports = async function handler(req, res) {
     const race = compactRace(raceRows[0]);
     let resultsAvailable = true;
     const [pageRows, resultRows] = await Promise.all([
-      includePage || (race.eval_list_text && !race.eval_list_text.includes("最高点"))
+      includePage || race.eval_list_text
         ? supabaseFetch("race_pages", {
             query: {
               select: includePage ? "data_html,data_text" : "data_text",
@@ -82,6 +82,7 @@ module.exports = async function handler(req, res) {
     sendJson(res, 200, {
       ok: true,
       race,
+      axis: axisPicks(race.grades, pageRows?.[0]?.data_text),
       page: {
         data_html: pageRows?.[0]?.data_html || "",
         data_text: includePage ? pageRows?.[0]?.data_text || "" : "",

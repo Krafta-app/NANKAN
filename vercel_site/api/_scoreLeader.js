@@ -1,11 +1,15 @@
+function scoreRows(details) {
+  return [...details.split("【出走馬分析】").pop().matchAll(
+    /^([①-⑳])(.+?)　.\r?\n騎:.*\r?\n【結論:計(-?\d+)点】/gm
+  )].map(([, num, name, score]) => ({ n: num.charCodeAt(0) - 0x245f, name, score: Number(score) }));
+}
+
 // 保存済みの旧形式は、予想時の全頭分の点数がそろう場合だけ補足する。
 function withScoreLeader(text, details) {
   if (!text || !details || text.includes("最高点")) return text;
   const lines = text.split("\n");
   const expected = [...lines[0].matchAll(/\[(\d+)\]/g)].map(m => Number(m[1]));
-  const rows = [...details.split("【出走馬分析】").pop().matchAll(
-    /^([①-⑳])(.+?)　.\r?\n騎:.*\r?\n【結論:計(-?\d+)点】/gm
-  )].map(([, num, name, score]) => ({ n: num.charCodeAt(0) - 0x245f, name, score: Number(score) }));
+  const rows = scoreRows(details);
   if (!rows.length || rows.length !== expected.length ||
       new Set(rows.map(x => x.n)).size !== rows.length ||
       rows.some(x => !expected.includes(x.n))) return text;
@@ -20,4 +24,27 @@ function withScoreLeader(text, details) {
   return lines.join("\n");
 }
 
-module.exports = { withScoreLeader };
+// 保存された能力ランク・得点は変更せず、最高ランク内だけで比較する。
+function axisPicks(grades, details) {
+  const order = "SABCDEFG";
+  const names = Object.keys(grades || {});
+  if (!details || !names.length || names.some(name => !/^[SABCDEFG]$/.test(grades[name]))) return [];
+  const best = Math.min(...names.map(name => order.indexOf(grades[name])));
+  const candidates = names.filter(name => grades[name] === order[best]);
+  const rows = scoreRows(details).filter(row => candidates.includes(row.name));
+  if (rows.length !== candidates.length || new Set(rows.map(r => r.name)).size !== candidates.length ||
+      new Set(rows.map(r => r.n)).size !== rows.length) return [];
+  const marks = new Map();
+  for (const [,num,name,mark] of details.matchAll(/^\[(\d{1,2})\]([^\s]+)[^\n]*\r?\n話:[^\S\r\n]*([◎△]?)/gm)) {
+    marks.set(Number(num), { name, mark });
+  }
+  for (const row of rows) {
+    const note = marks.get(row.n);
+    row.adjustment = note?.name !== row.name ? 0 : note.mark === "◎" ? 3 : note.mark === "△" ? -3 : 0;
+    row.axisScore = row.score + row.adjustment;
+  }
+  const top = Math.max(...rows.map(r => r.axisScore));
+  return rows.filter(row => row.axisScore === top);
+}
+
+module.exports = { withScoreLeader, axisPicks };
