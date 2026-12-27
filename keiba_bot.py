@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261225_corner"
+SCORE_POLICY_VERSION = "v20261227_display_only"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -9676,6 +9676,9 @@ def is_debut_race(title):
 
 def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_patterns=None,
                         chokyo_front_umabans=None, race_title=""):
+    # 談話は表示専用。全ての展開推定・隊列モデルには空の入力を渡す。
+    display_comments = danwa_data
+    danwa_data = {}
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
     horses_data = {u: h for u, h in horses_data.items() if not h.get("scratched")}
@@ -9895,9 +9898,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
 
             est_pos = max(1.0, est_pos)
 
-        # 厩舎談話の先頭が△なら一段控えめ、当日横断の調教3位以内は一段前へ補正する。
-        if danwa_mark == "△":
-            est_pos += 1.0
+        # 当日横断の調教3位以内は一段前へ補正する。
         if is_chokyo_front:
             est_pos -= 1.0
         est_pos = max(1.0, est_pos)
@@ -10278,7 +10279,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             front_notes.append(f"{'、'.join(unknown)}は通過順不足で候補比較の対象外。")
 
     def _danwa_for_umaban(umaban):
-        return danwa_data.get(str(umaban), danwa_data.get(umaban, ""))
+        return display_comments.get(str(umaban), display_comments.get(umaban, ""))
 
     def _candidate_text(p, with_stable_note=False):
         ideal_mark = _get_star_mark(p)
@@ -11737,7 +11738,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                     print(f"[調教自己ベスト] 履歴比較をスキップ: {exc}")
 
                 if not is_newcomer:
-                    apply_condition(scored_data, nk_data["horses"], danwa, target_race_date, parse_date)
+                    apply_condition(scored_data, nk_data["horses"], {}, target_race_date, parse_date)
 
                 # 展開加点(⑦): 競馬場×距離別の前30%と、ハナ候補の逃げ実績を評価。
                 for _u, _b in (pace_bonus_map or {}).items():

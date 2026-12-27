@@ -52,7 +52,7 @@ class MixedPaceTests(unittest.TestCase):
         self.assertEqual(mixed["1"], local["1"])
         self.assertAlmostEqual(mixed["2"], local["2"] - 0.5)
         self.assertEqual(positions(["[J]甲", "[J]乙"]), local)
-        self.assertEqual(positions(["地方馬", "[J]乙"], {"2": "控える"}), local | {"2": local["2"] + 2})
+        self.assertEqual(positions(["地方馬", "[J]乙"], {"2": "控える"}), mixed)
 
 
 class CornerFigureTests(unittest.TestCase):
@@ -834,7 +834,21 @@ class EarlyRoleTests(unittest.TestCase):
         self.assertIn("番手候補は②追走型", text)
         self.assertNotIn("ペース予想：H", text)
         changed, _, _ = kb.predict_pace_python(horses, {"1":"控える", "2":"ハナを切りたい"}, "川崎1400m")
-        self.assertIn("ハナ候補は②追走型", changed)
+        self.assertIn("ハナ候補は①先手必須", changed)
+
+    def test_comments_display_only(self):
+        from datetime import datetime
+        horses = {str(i): dict(name=f"馬{i}", hist=[dict(pas="5-5", rank=5, dist=1400)])
+                  for i in range(1, 7)}
+        _, baseline, bonus = kb.predict_pace_python(horses, {}, "川崎1400m")
+        for msg in ("△ 控える。一度叩いてから", "◎ ハナを切りたい。仕上がりは万全"):
+            notes = {u:msg for u in horses}
+            text, order, actual = kb.predict_pace_python(horses, notes, "川崎1400m")
+            self.assertIn(msg, text)
+            self.assertEqual((order, actual), (baseline, bonus))
+            scores = {"1": {"score_4": 20}}
+            kb.apply_condition(scores, horses, notes, datetime(2026,12,28), kb.parse_date)
+            self.assertEqual(scores["1"]["score_condition"], 0)
 
     def test_rider_adjustment_uses_previous_position_and_sample_size(self):
         from unittest.mock import patch

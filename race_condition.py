@@ -61,7 +61,8 @@ def apply_condition(scores, horses, comments, target, parse_date):
                 dates.append(run.date())
         days = (target.date() - max(dates)).days if dates else None
         improvement = score.get('score_chokyo_prev') or 0
-        features = signals(comments.get(str(u), comments.get(u, '')), days,
+        # 叩き2走目の調整は維持。談話本文・印は状態点に入れない。
+        features = signals('', days,
                             score.get('score_4') or 0, improvement)
         points, note = adjustment(features, improvement, score.get('tataki_second'),
                                   score.get('recovery_only', 0), POLICY)
