@@ -1,3 +1,4 @@
+const { resultIndex } = require("./_results");
 const { withCoverage } = require("./_coverage");
 const {
   buildHorses,
@@ -10,6 +11,8 @@ const {
   sendJson,
   supabaseFetch,
 } = require("./_supabase");
+
+const { withScoreLeader } = require("./_scoreLeader");
 
 module.exports = async function handler(req, res) {
   if (handleOptions(req, res)) return;
@@ -31,27 +34,27 @@ module.exports = async function handler(req, res) {
     if (!raceRows || !raceRows.length) return sendError(res, 404, "レースが見つかりません");
 
     const race = compactRace(raceRows[0]);
+    let resultsAvailable = true;
     const [pageRows, resultRows] = await Promise.all([
-      includePage
+      includePage || (race.eval_list_text && !race.eval_list_text.includes("最高点"))
         ? supabaseFetch("race_pages", {
             query: {
-              select: "data_html,data_text",
+              select: includePage ? "data_html,data_text" : "data_text",
               race_key: `eq.${raceKey}`,
               limit: "1",
             },
           }).catch(() => [])
         : Promise.resolve([]),
-      supabaseFetch("race_results", {
-        query: {
-          select: "*",
-          race_key: `eq.${raceKey}`,
-          order: "finish_rank.asc",
-        },
-      }).catch(() => []),
+      resultIndex([raceKey]).then(({found,available}) => {
+        resultsAvailable = available || found.has(raceKey);
+        return found.get(raceKey) || [];
+      }),
     ]);
 
+    race.eval_list_text = withScoreLeader(race.eval_list_text, pageRows?.[0]?.data_text);
     race.eval_list_text = withCoverage(race.eval_list_text, pageRows?.[0]?.data_text);
     const results = resultRows || [];
+    race.has_result = results.length > 0;
     const horses = buildHorses(race, results);
     const umaIds = horses.map((horse) => horse.uma_id).filter(Boolean);
     let noteRows = [];
@@ -81,11 +84,12 @@ module.exports = async function handler(req, res) {
       race,
       page: {
         data_html: pageRows?.[0]?.data_html || "",
-        data_text: pageRows?.[0]?.data_text || "",
+        data_text: includePage ? pageRows?.[0]?.data_text || "" : "",
       },
       pageLoaded: includePage,
       horses,
       results,
+      resultsAvailable,
       notes,
       patterns,
     });

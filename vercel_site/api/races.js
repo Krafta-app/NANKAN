@@ -1,3 +1,4 @@
+const { resultIndex } = require("./_results");
 const { withCoverage } = require("./_coverage");
 const {
   compactRace,
@@ -86,10 +87,13 @@ module.exports = async function handler(req, res) {
     };
     if (requestedDate && requestedDate < cutoffDate) query.date = "eq.__expired__";
     if (req.query.place_code) query.place_code = `eq.${req.query.place_code}`;
-    if (req.query.only_with_result === "1") query.has_result = "eq.1";
+
 
     const rows = await supabaseFetch("races", { query });
-    const races = (rows || []).map(compactRace);
+    let races = (rows || []).map(compactRace);
+    const {found} = await resultIndex(races.map(r=>r.race_key));
+    for(const race of races) race.has_result = found.has(race.race_key);
+    if(req.query.only_with_result === "1") races = races.filter(r=>r.has_result);
     const missing = races.filter(r => r.eval_list_text && !r.eval_list_text.includes("上位評価の信頼度"));
     if (missing.length) {
       const pages = await supabaseFetch("race_pages", {

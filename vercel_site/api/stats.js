@@ -1,3 +1,4 @@
+const { resultIndex } = require("./_results");
 const {
   compactRace,
   handleOptions,
@@ -23,7 +24,7 @@ module.exports = async function handler(req, res) {
   try {
     const query = {
       select: "*",
-      has_result: "eq.1",
+
       grades_json: "not.is.null",
       order: "date.desc,place_code.asc,race_num.asc",
       limit: "500",
@@ -33,25 +34,13 @@ module.exports = async function handler(req, res) {
 
     const races = (await supabaseFetch("races", { query })).map(compactRace);
     const raceKeys = races.map((race) => race.race_key);
-    const results = raceKeys.length
-      ? await supabaseFetch("race_results", {
-          query: {
-            select: "race_key,horse_name,finish_rank,popularity",
-            race_key: postgrestIn(raceKeys),
-          },
-        })
-      : [];
-
-    const resultByRace = new Map();
-    for (const row of results || []) {
-      if (!resultByRace.has(row.race_key)) resultByRace.set(row.race_key, []);
-      resultByRace.get(row.race_key).push(row);
-    }
-
+    const {found:resultByRace,available} = await resultIndex(raceKeys);
+    if(!available && !resultByRace.size) return sendError(res,503,"結果を取得できません");
     const stats = {};
     const rows = [];
 
     for (const race of races) {
+      if (!resultByRace.has(race.race_key)) continue;
       const rankByName = new Map();
       for (const result of resultByRace.get(race.race_key) || []) {
         if (result.horse_name) rankByName.set(result.horse_name.replace(/\s/g, ""), result.finish_rank);

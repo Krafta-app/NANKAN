@@ -31,6 +31,7 @@ const SORT_KEY = "nankan_race_sort";
 const PLACE_FALLBACK = { "10": "大井", "11": "川崎", "12": "船橋", "13": "浦和" };
 const TAB_PANELS = {
   pace: "panelPace",
+  stable: "panelStable",
   odds: "panelOdds",
   speed: "panelSpeed",
   index: "panelIndex",
@@ -51,7 +52,7 @@ function cacheElements() {
     "statusLine", "pinBox", "pinInput", "refreshButton",
     "dateSelect", "placeSelect", "raceRail", "raceSummary",
     "listView", "raceView", "backToList", "raceViewTitle", "prevRace", "nextRace", "sortByRace", "sortByConf",
-    "panelPace", "panelOdds", "panelSpeed", "panelIndex", "panelAi", "panelMatch", "panelMemo",
+    "panelPace", "panelStable", "panelOdds", "panelSpeed", "panelIndex", "panelAi", "panelMatch", "panelMemo",
   ]) {
     els[id] = document.getElementById(id);
   }
@@ -173,7 +174,8 @@ function listStatusText() {
   const places = new Set(state.races.map((r) => r.place_name || "")).size;
   const races = state.races.length;
   if (!races) return "対象レースなし";
-  return `${places}場 ${races}R ／ レースを選ぶ`;
+  const completed = state.races.filter((race) => race.has_result).length;
+  return `${places}場 ${races}R ／ 結果登録 ${completed}/${races}R`;
 }
 
 async function boot() {
@@ -319,7 +321,7 @@ async function loadRace(raceKey) {
 }
 
 async function ensureFullRaceForActiveTab() {
-  if (!["pace", "speed", "index", "ai", "match"].includes(state.activeTab)) return;
+  if (!["pace", "stable", "speed", "index", "ai", "match"].includes(state.activeTab)) return;
   await ensureFullRace();
 }
 
@@ -344,11 +346,12 @@ async function ensureFullRace() {
 
 function renderHeavyPanelsLoading() {
   for (const [tab, id] of Object.entries(TAB_PANELS)) {
-    if (["pace", "speed", "index", "ai", "match"].includes(tab)) renderLoading(els[id], "詳細を読み込み中");
+    if (["pace", "stable", "speed", "index", "ai", "match"].includes(tab)) renderLoading(els[id], "詳細を読み込み中");
   }
 }
 
 function renderHeavyPanelsError(message) {
+  renderEmpty(els.panelStable, "厩舎情報を取得できません", message);
   renderEmpty(els.panelPace, "展開を取得できません", message);
   renderEmpty(els.panelSpeed, "指数を取得できません", message);
   renderEmpty(els.panelIndex, "相対評価を取得できません", message);
@@ -841,7 +844,69 @@ function renderPace() {
   }
 }
 
+function stableRows(text) {
+  const rows = [];
+  const pattern = /^\[(\d{1,2})\]([^\s]+)[^\n]*\n話:([^\n]*)/gm;
+  for (const [,num,name,raw] of String(text||"").matchAll(pattern)) {
+    const note = raw.trim();
+    const has = !["","なし","コメントなし","-"].includes(note);
+    const mark = note.match(/^[○◯〇◎△▲☆×]/)?.[0] || "";
+    const tags = [];
+    for (const [label,re] of [
+      ["先手・位置取り",/逃げ|ハナ|先手|控え|番手|先行|前々|差す競馬/],
+      ["発馬",/スタート|ゲート|出遅れ/],["仕上がり",/仕上|休み明け|叩い|乗り込/],
+      ["距離",/距離|延長|短縮/],["馬場",/馬場|道悪|砂を/]
+    ]) if(re.test(note)) tags.push(label);
+    rows.push({num,name,has,mark,topics:has?(tags.join("・") || "記載あり"):"未収録"});
+  }
+  return rows;
+}
+function renderStable() {
+  const panel=els.panelStable;
+  if(!panel) return;
+  const detail=state.raceDetail;
+  if(!detail?.pageLoaded) return renderEmpty(panel,"厩舎・結果","レース詳細の読み込みをお待ちください。");
+  const rows=stableRows(detail.page?.data_text);
+  if(!rows.length) return renderEmpty(panel,"厩舎情報なし","この保存版には馬別の談話欄がありません。");
+  const results=new Map((detail.results||[]).map(r=>[String(r.umaban),r.finish_rank]));
+  const intro=document.createElement("p");
+  intro.className="stable-intro";
+  intro.textContent="談話の記載 "+rows.filter(r=>r.has).length+" / "+rows.length+"頭　｜　"+(results.size?"確定着順":detail.resultsAvailable===false?"結果取得エラー":"結果未登録");
+  const table=document.createElement("table");
+  table.className="stable-table";
+  function line(values,header=false){
+    const tr=table.insertRow();
+    for(const value of values){
+      const cell=document.createElement(header?"th":"td");
+      cell.textContent=value;
+      tr.appendChild(cell);
+    }
+    return tr;
+  }
+  line(["馬番・馬名","印","談話の話題","着順"],true);
+  for (const row of rows) {
+    const rank=results.get(row.num);
+    const tr=line([row.num+" "+row.name,row.mark||"—",row.topics,rank?rank+"着":"—"]);
+    const button=document.createElement("button");
+    button.className="stable-link";
+    button.type="button";
+    button.textContent=tr.cells[0].textContent;
+    button.addEventListener("click",()=>{
+      showTab("ai");
+      const header=[...els.panelAi.querySelectorAll(".horse-header")].find(h=>h.querySelector(".mark-btn")?.dataset.uma===row.num);
+      (header || els.panelAi).scrollIntoView({block:"start"});
+    });
+    tr.cells[0].replaceChildren(button);
+    if(rank && rank<=3) tr.classList.add("placed");
+  }
+  const help=document.createElement("p");
+  help.className="stable-help";
+  help.textContent="印は保存された談話の先頭記号です。話題はキーワードによる分類で、作戦の断定やAI評価は含みません。馬名を押すと「出走馬分析」に移動します。";
+  panel.replaceChildren(intro,table,help);
+}
+
 function renderAllPanels() {
+  renderStable();
   renderEval();
   renderPace();
   renderOdds();
@@ -1644,6 +1709,7 @@ function summaryLine() {
     race.race_name || "",
     dist,
     race.post_time ? `${race.post_time}発走` : "",
+    state.raceDetail.resultsAvailable === false ? "結果データを取得できません" : "",
   ].filter(Boolean);
   return parts.join("  ");
 }

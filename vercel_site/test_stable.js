@@ -1,0 +1,11 @@
+const assert=require("node:assert/strict");
+const source=require("node:fs").readFileSync(__dirname+"/public/app.js","utf8");
+const fn=source.slice(source.indexOf("function stableRows"),source.indexOf("function renderStable"));
+const parse=new Function(fn+";return stableRows")();
+const rows=parse("[1]テスト 騎:例\n話:△ 先手にこだわらない\n[2]テスト二 騎:例\n話:なし\n");
+assert.equal(rows.length,2);
+assert.equal(rows[0].mark,"△");
+assert.equal(rows[0].topics,"先手・位置取り");
+assert.equal(rows[1].has,false);
+assert.equal(parse("").length,0);
+assert(!JSON.stringify(rows).includes("こだわらない"));
