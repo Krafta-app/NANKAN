@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261227_display_only"
+SCORE_POLICY_VERSION = "v20261229_bands"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -7227,6 +7227,10 @@ def calculate_horse_scores(
                 exchange_workout=exchange_race.workout(cyokyo_text, speed_as_of),
             )
 
+        elif (current_course == "大井" and not is_newcomer and oi_policy.enabled()
+              and str(umaban) in ability_feats and ability_allocation_enabled()):
+            apply_oi_transfer(scored_data[umaban], horse_data.get("hist"))
+
     apply_no_relative_scores(scored_data)
     apply_ability_allocation(scored_data)
 
@@ -7489,7 +7493,7 @@ def restrict_e_grades(grades, totals, powers, starts=None):
 
 
 def debut_grades(totals):
-    """新馬戦は総合点の順位で評価する。単独トップだけS、同点は同順位。"""
+    """新馬戦の一次評価。単独トップをS候補にし、最終判定で調教と初出走実績を確認。"""
     result = {}
     for name, value in totals.items():
         rank = 1 + sum(s > value for s in totals.values())
@@ -7506,7 +7510,38 @@ def debut_grades(totals):
     return result
 
 
-def finalize_grades(grades, horses, scores, locks, place=None, race_title=""):
+def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
+                    oi_extension=None, specialized=None, adaptive=None):
+    """素点、直接対戦等を確定した後、レース種別ごとのS・E条件を適用。"""
+    for sc in scores.values():
+        if sc is not None:
+            sc.pop("grade_kind", None)
+            sc.pop("boundary_note", None)
+            sc.pop("no_anchor", None)
+            sc.pop("expanded_e", None)
+    if specialized is None:
+        specialized = os.getenv("NANKAN_SPECIAL_GRADES", "1").lower() not in ("0", "false")
+    if adaptive is None:
+        adaptive = os.getenv("NANKAN_ADAPTIVE_GRADES", "1").lower() not in ("0", "false")
+    # 新境界は能力配分版の総合点と各材料が揃ったレースでのみ使用する。
+    adaptive = (adaptive and specialized and place in grade_policy.COURSES
+                and ability_allocation_enabled() and all(
+                    (scores.get(str(u)) or scores.get(u) or {}).get("score_ability") is not None
+                    for u in horses))
+    result = _base_grades(grades, horses, scores, locks, place, race_title,
+                          oi_extension=oi_extension, adaptive=adaptive)
+    if not specialized or place not in grade_policy.COURSES:
+        return result
+    rows = {u: scores.get(str(u), scores.get(u)) for u in horses}
+    if not all(rows.values()):
+        return result
+    names = {u: _norm_horse_name(h.get("name", "")) for u,h in horses.items()}
+    totals = {u: _deterministic_total(sc) for u,sc in rows.items()}
+    return grade_policy.apply(result, horses, rows, names, totals, race_title,
+                              is_debut_race(race_title), adaptive=adaptive)
+
+
+def _base_grades(grades, horses, scores, locks, place=None, race_title="", *, oi_extension=None, adaptive=False):
     """初回と調教順位の反映後で同じ判定を行う。騎手P差は既に点数に反映済み。"""
     # 騎手選択処理が表示Pを書き換える前に、発走前の現騎手Pだけを読む。
     totals, powers, starts = {}, {}, {}
@@ -7530,10 +7565,40 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title=""):
     chosen = adjust_grades_by_jockey_choices(direct, horses)
     final = apply_score_floor_to_grades(chosen, horses, scores)
     final = apply_e_rescue_floor(final, horses, scores)
-    final = ensure_top_grade_presence(final)
+    if not adaptive:
+        final = ensure_top_grade_presence(final)
     previous = final
     middle = calibrate_middle_grades(place, previous, totals, powers)
     final = restrict_e_grades(middle, totals, powers, starts)
+    # 大井のみ。素点・補正後とも下位に限る。再判定でも速度、騎手、逃げ型の救済を優先。
+    extended = set()
+    if (place == "大井" and (oi_policy.enabled() if oi_extension is None else oi_extension)
+            and len(totals) >= 10 and grades.keys() == totals.keys()
+            and ability_allocation_enabled() and not _is_jra_exchange_race(horses)):
+        candidates = {}
+        for u, horse in horses.items():
+            name = _norm_horse_name(horse.get("name", ""))
+            sc = scores.get(str(u), scores.get(u))
+            if (final.get(name) == "D" and grades[name] in ("D", "E")
+                    and oi_policy.weak(totals[name], powers.get(name), sc)):
+                candidates[name] = "E"
+        if candidates:
+            rescued = apply_e_rescue_floor(candidates, horses, scores)
+            extended = {name for name, grade in rescued.items() if grade == "E"}
+            final.update(rescued)
+    expanded = set()
+    if (adaptive and len(totals) >= 10 and totals.keys() == grades.keys()
+            and ability_allocation_enabled() and not _is_jra_exchange_race(horses)):
+        candidates = {}
+        for u, horse in horses.items():
+            name = _norm_horse_name(horse.get("name", ""))
+            sc = scores.get(str(u), scores.get(u))
+            if (final.get(name) == "D" and grades[name] in ("D", "E")
+                    and grade_policy.low_candidate(sc, totals[name], len(totals), powers.get(name))):
+                candidates[name] = "E"
+        rescued = apply_e_rescue_floor(candidates, horses, scores)
+        expanded = {name for name, grade in rescued.items() if grade == "E"}
+        final.update(rescued)
     for u, horse in horses.items():
         sc = scores.get(str(u), scores.get(u))
         if sc is None:
@@ -7544,10 +7609,16 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title=""):
             reasons.append("直接対決")
         if chosen.get(name) != direct.get(name):
             reasons.append("前走騎手が他馬に騎乗")
-        if final.get(name) != middle.get(name):
+        sc["expanded_e"] = name in expanded
+        if name in expanded:
+            reasons.append("低得点・近3走圏外")
+        elif name in extended:
+            reasons.append("大井・近3走6着以下、序盤4番手以下")
+        elif final.get(name) != middle.get(name):
             reasons.append("E基準対象外")
         elif final.get(name) != previous.get(name):
             reasons.append("騎手P10以上" if final[name] == "B" else "6位以下・騎手P7未満")
+        sc["oi_extended_e"] = name in extended
         sc["grade_reasons"] = reasons
     return final
 
@@ -7568,7 +7639,7 @@ def _grade_summary(grades, horses, scores):
             why = "・".join(scores[str(u)].get("grade_reasons", []))
             reason = f"（{why}）" if why else ""
             notes.append(f"[{u}] 点数判定{bands[u]}→最終{actual[u]}{reason}")
-        elif bands[u] == "S" and best < 75:
+        elif bands[u] == "S" and best < 75 and not scores[str(u)].get("grade_kind"):
             notes.append(f"[{u}] S試行枠（70〜74点・15点差以上）")
     if notes:
         top = min(("SABCDE".index(g), -pts[u]) for u, g in actual.items() if g in ("S","A","B","C","D","E"))
@@ -7624,6 +7695,19 @@ def ability_allocation_enabled():
     return nar_bridge is not None and os.environ.get("NANKAN_ALLOCATION", "A").strip().upper() == "A"
 
 
+def apply_oi_transfer(sc, history):
+    """南関完走歴なし、直前が中央の時のみ、前走分を2着相当まで補完する。"""
+    if sc.get("ability_runs") != 0 or sc.get("ability_last_rank") or not history:
+        return
+    last = next((h for h in history if isinstance(h, dict)
+                 and not re.search("能試|調試|取消|除外|取止", str(h.get("text") or ""))), None)
+    if not last or last.get("place") not in _JRA_SPEED_PLACES:
+        return
+    rank = oi_policy.number(last.get("rank"))
+    if 1 <= rank <= 18:
+        sc["oi_jra_rank"] = rank
+
+
 def apply_ability_allocation(scored_data):
     """②騎手15＋⑤相対50 の65点枠を、A案の5材料で配り直した「⑧能力点」を付ける。
 
@@ -7646,6 +7730,8 @@ def apply_ability_allocation(scored_data):
     last = []
     for k in keys:
         lr = scored_data[k].get("ability_last_rank")
+        if not lr and scored_data[k].get("oi_jra_rank"):
+            lr = max(2, scored_data[k]["oi_jra_rank"])
         last.append((1.0 / float(lr)) if lr else 0.0)
     w = nar_bridge.ABILITY_WEIGHTS
     for i, k in enumerate(keys):
@@ -7676,7 +7762,7 @@ def _deterministic_total(sc):
     if ability_allocation_enabled() and sc.get("score_ability") is not None:
         s2 = 0
         s5 = int(sc.get("score_ability", 0) or 0)
-    sp = int(sc.get("score_pace", 0) or 0)   # ⑦展開加点(コース別先行加点＋逃げ実績加点)
+    sp = int(sc.get("score_pace", 0) or 0)   # ⑦展開（コース別先行・逃げ実績・大井の好走条件）
     spt = int(sc.get("score_pattern", 0) or 0)  # 好走パターン(ユーザーメモ)による±5
     sct = int(sc.get("score_chokyo_top", 0) or 0)  # 全体＋レース内の調教順位加点（合計最大8）
     return (s2 + s3 + s4 + s5 + s6 + sp + spt + sct + int(sc.get("score_condition") or 0)
@@ -7874,6 +7960,8 @@ def format_deterministic_evaluation(horses_data: dict, cyokyo_data: dict, scored
         if sc.get("chokyo_best_detail"):
             chokyo_top_disp += " " + sc["chokyo_best_detail"]
         block += f"【内訳】{ability_disp}⑤{rel_label}={s5} ④調教{s4}{prev_disp} ②騎手{jockey_score_disp} ⑥対戦{s6} ③盛返{s3}{pace_disp}{pat_disp}{chokyo_top_disp}\n"
+        if sc.get("oi_jra_rank") and ability_disp:
+            block += f"【転入補完】JRA前走{sc['oi_jra_rank']}着。能力の前走分は{parts['前走']:g}点（上限は2着相当）\n"
         if sc.get("exchange_workout"):
             block += f"【交流調教】{sc['exchange_workout']['label']}（順位・自己ベストとの重複調整後 +{exchange_race.extra(sc)}点）\n"
         if sc.get("condition_note"):
@@ -7976,6 +8064,20 @@ def load_resources():
 # ==================================================
 # 5. 南関：馬詳細ページ解析（前走騎手を取る）
 # ==================================================
+def _post_time_from_detail(soup):
+    """現行の「発走時刻」と旧形式の「HH:MM発走」を日本時間のHH:MMに統一。"""
+    clock = r"(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)"
+    def read(text):
+        match = (re.search(r"発走(?:時刻|時間)?\s*[:：]?\s*" + clock, text)
+                 or re.search(clock + r"\s*発走(?!時刻|時間)", text))
+        return f"{int(match[1]):02d}:{match[2]}" if match else ""
+
+    for label in soup.select(".nk23_c-tab1__subtitle__text"):
+        if "発走" in label.get_text():
+            return read(label.get_text(" ", strip=True))
+    return read(soup.get_text(" ", strip=True))
+
+
 def parse_nankankeiba_detail(html, place_name, resources):
     soup = BeautifulSoup(html, "html.parser")
     data = {"meta": {}, "horses": {}}
@@ -7996,16 +8098,7 @@ def parse_nankankeiba_detail(html, place_name, resources):
         data["meta"]["course"] = ""
         data["meta"]["dist"] = ""
 
-    # 発走時刻（"20:10発走" 等）。レイアウト変動に強いよう全体テキストから拾う。
-    data["meta"]["post_time"] = ""
-    try:
-        page_text = soup.get_text(" ", strip=True)
-        tm = (re.search(r'(\d{1,2}:\d{2})\s*発走', page_text)
-              or re.search(r'発走\s*[:：]?\s*(\d{1,2}:\d{2})', page_text))
-        if tm:
-            data["meta"]["post_time"] = tm.group(1)
-    except Exception:
-        pass
+    data["meta"]["post_time"] = _post_time_from_detail(soup)
 
     shosai_area = soup.select_one("#shosai_aria")
     table = shosai_area.select_one("table.nk23_c-table22__table") if shosai_area else None
@@ -9541,6 +9634,8 @@ def _corner_order_from_history(runners, course, distance, field_size):
 
 from pace_intent import apply_rider_profiles, intent, order_front
 import corner_model
+import oi_policy
+import grade_policy
 
 
 def _corner_columns(runners):
@@ -10238,7 +10333,8 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
 
     projected = {} if mixed else corner_model.project(
         horses_data, danwa_data, horse_patterns, curr_dist, current_place, prior=hana_winner_umaban)
-    if projected and set(projected) == {p["umaban"] for p in with_corners}:
+    projected_used = bool(projected) and set(projected) == {p["umaban"] for p in with_corners}
+    if projected_used:
         with_corners = [pred_by_umaban[u] for u in projected]
         leader, second = with_corners[:2]
         hana_winner_umaban = str(leader["umaban"])
@@ -10364,6 +10460,11 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                 f"（{'・'.join(reasons)}）\n"
             )
 
+    if projected_used and current_place == "大井" and oi_policy.enabled():
+        for u, (points, note) in oi_policy.adjust(horses_data, projected, horse_patterns).items():
+            if points:
+                pace_bonus_map[str(u)] = pace_bonus_map.get(str(u), 0) + points
+            tenkai_text += f"◆好走条件　{_circled_num(u)}{horses_data[u]['name']}　{note}（展開{points:+d}点）\n"
     return tenkai_text, speed_data_list, pace_bonus_map
 
 
@@ -10434,6 +10535,28 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
         note = _grade_summary(grades, horses_data, scored_data)
         if note:
             eval_text += "\n" + note
+
+    if scored_data:
+        policy = next((sc.get("grade_kind") for sc in scored_data.values()
+                       if sc and sc.get("grade_kind")), None)
+        if policy:
+            eval_text += f"\n判定区分　{policy}"
+            no_anchor = next((sc.get("no_anchor") for sc in scored_data.values() if sc and sc.get("no_anchor")), "")
+            if no_anchor:
+                eval_text += f"\n軸候補なし　{no_anchor}（S・Aなし）"
+            for grade in ("S", "E"):
+                for u in rank_map[grade]:
+                    sc = scored_data.get(str(u)) or scored_data.get(u) or {}
+                    why = sc.get("boundary_note")
+                    if why:
+                        eval_text += f"\n{grade}判定根拠　[{u}] {why}"
+
+    if scored_data and current_course == "大井":
+        weak = "".join(f"[{u}]" for u in rank_map["E"]
+                       if (scored_data.get(str(u)) or scored_data.get(u) or {}).get("oi_extended_e")
+                       and not (scored_data.get(str(u)) or scored_data.get(u) or {}).get("boundary_note"))
+        if weak:
+            eval_text += f"\nE判定根拠　{weak} 南関近3走とも6着以下・序盤4番手以下、総合20点以下"
 
     if scored_data and _is_jra_exchange_race(horses_data):
         central, local = exchange_race.field(horses_data)

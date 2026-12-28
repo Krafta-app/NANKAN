@@ -3,27 +3,27 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f7f3ea" />
-    <title>南関競馬AI</title>
+    <meta name="theme-color" content="#183333" />
+    <title>UMAI ｜ 南関競馬AI</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css?v=20261227d" />
+    <link rel="stylesheet" href="/styles.css?v=20261229a" />
   </head>
   <body>
     <div class="shell">
       <header class="topbar">
         <div class="brand">
-          <div class="brand-mark">N</div>
+          <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M5 42 17 26l-8 3 4-10 13-9 2-7 5 7 7 2-3 4 7 13-5 6-12-7-2 14Z"/><path fill="none" stroke="white" stroke-width="2" d="m14 40 10-15 6-4m1-5 4 1"/></svg>
           <div>
-            <h1>南関競馬AI</h1>
+            <h1>UMAI <small>南関競馬AI</small></h1>
             <p id="statusLine">読み込み中</p>
           </div>
         </div>
         <div class="top-actions">
-          <label class="pin-box" id="pinBox" hidden>
-            <span>PIN</span>
-            <input id="pinInput" type="password" inputmode="numeric" autocomplete="off" />
-          </label>
-          <button class="icon-button" id="refreshButton" type="button" title="更新">↻</button>
+          <details class="pin-box" id="pinBox" hidden>
+            <summary>メモPIN</summary>
+            <input id="pinInput" aria-label="メモPIN" placeholder="PINを入力" type="password" inputmode="numeric" autocomplete="off" />
+          </details>
+          <button class="icon-button" id="refreshButton" type="button" title="更新" aria-label="更新">↻</button>
         </div>
       </header>
 
@@ -45,7 +45,8 @@
             <span class="rail-head-title">レース一覧</span>
             <div class="rail-sort" role="group" aria-label="並び替え">
               <button class="rail-sort-btn active" id="sortByRace" type="button" aria-pressed="true">レース順</button>
-              <button class="rail-sort-btn" id="sortByConf" type="button" aria-pressed="false">B以上カバー順</button>
+              <button class="rail-sort-btn" id="sortByTime" type="button" aria-pressed="false">発走順</button>
+              <button class="rail-sort-btn" id="sortByConf" type="button" aria-pressed="false">カバー順</button>
             </div>
           </div>
           <section class="race-board" id="raceRail" aria-label="レース一覧"></section>
@@ -97,6 +98,6 @@
       </div>
     </template>
 
-    <script src="/app.js?v=20261227d" defer></script>
+    <script src="/app.js?v=20261229a" defer></script>
   </body>
 </html>

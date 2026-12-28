@@ -84,7 +84,7 @@ class DebutGradeTest(unittest.TestCase):
         horses = {str(i):dict(name=f"馬{i}") for i in range(8)}
         scores = {u:dict(score_5=45-int(u)) for u in horses}
         grades = {h["name"]:"A" for h in horses.values()}
-        for title, expected in [("浦和デビュー選抜馬","AAAAAAAA"), ("２歳新馬","SAABBCCD")]:
+        for title, expected in [("浦和デビュー選抜馬","AAAAAAAA"), ("２歳新馬","AAABBCCD")]:
             actual = kb.finalize_grades(grades,horses,scores,[],"浦和",title)
             self.assertEqual(list(actual.values()),list(expected))
 

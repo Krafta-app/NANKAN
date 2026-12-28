@@ -1,3 +1,4 @@
+const { fillPostTimes } = require("./_postTimes");
 const { resultIndex } = require("./_results");
 const { withCoverage } = require("./_coverage");
 const {
@@ -91,7 +92,10 @@ module.exports = async function handler(req, res) {
 
     const rows = await supabaseFetch("races", { query });
     let races = (rows || []).map(compactRace);
-    const {found} = await resultIndex(races.map(r=>r.race_key));
+    const [{found}] = await Promise.all([
+      resultIndex(races.map(r => r.race_key)),
+      fillPostTimes(races),
+    ]);
     for(const race of races) race.has_result = found.has(race.race_key);
     if(req.query.only_with_result === "1") races = races.filter(r=>r.has_result);
     const missing = races.filter(r => r.eval_list_text && !r.eval_list_text.includes("上位評価の信頼度"));

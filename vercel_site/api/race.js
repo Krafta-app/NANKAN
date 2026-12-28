@@ -1,3 +1,4 @@
+const { withOiReview } = require("./_oiReview");
 const { resultIndex } = require("./_results");
 const { withCoverage } = require("./_coverage");
 const {
@@ -53,6 +54,7 @@ module.exports = async function handler(req, res) {
 
     race.eval_list_text = withScoreLeader(race.eval_list_text, pageRows?.[0]?.data_text);
     race.eval_list_text = withCoverage(race.eval_list_text, pageRows?.[0]?.data_text);
+    race.eval_list_text = withOiReview(race, pageRows?.[0]?.data_text);
     const results = resultRows || [];
     race.has_result = results.length > 0;
     const horses = buildHorses(race, results);

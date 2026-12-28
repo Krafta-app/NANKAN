@@ -30,6 +30,7 @@ function axisPicks(grades, details) {
   const names = Object.keys(grades || {});
   if (!details || !names.length || names.some(name => !/^[SABCDEFG]$/.test(grades[name]))) return [];
   const best = Math.min(...names.map(name => order.indexOf(grades[name])));
+  if (best > order.indexOf("A")) return [];
   const candidates = names.filter(name => grades[name] === order[best]);
   const rows = scoreRows(details).filter(row => candidates.includes(row.name));
   if (rows.length !== candidates.length || new Set(rows.map(r => r.name)).size !== candidates.length ||

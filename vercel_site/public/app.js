@@ -1,3 +1,4 @@
+const SORT_KEY = "nankan_race_sort";
 const state = {
   config: null,
   currentDate: "",
@@ -16,7 +17,7 @@ const state = {
   oddsSort: "odds",
   fullRaceLoadingKey: "",
   view: "list",                 // "list"（レース一覧）| "race"（予想）
-  sortMode: readStoredSortMode(), // "race"（レース順）| "conf"（B以上のカバー度順）
+  sortMode: readStoredSortMode(), // race, time, conf
   nerai: {},                    // race_key -> { isTarget, count, ... }
   neraiReq: "",                 // 直近に投げた狙い判定リクエストの識別子（stale判定用）
   neraiTimer: 0,
@@ -26,7 +27,6 @@ const state = {
 
 const els = {};
 const PIN_KEY = "nankan_site_pin";
-const SORT_KEY = "nankan_race_sort";
 
 const PLACE_FALLBACK = { "10": "大井", "11": "川崎", "12": "船橋", "13": "浦和" };
 const TAB_PANELS = {
@@ -51,7 +51,7 @@ function cacheElements() {
   for (const id of [
     "statusLine", "pinBox", "pinInput", "refreshButton",
     "dateSelect", "placeSelect", "raceRail", "raceSummary",
-    "listView", "raceView", "backToList", "raceViewTitle", "prevRace", "nextRace", "sortByRace", "sortByConf",
+    "listView", "raceView", "backToList", "raceViewTitle", "prevRace", "nextRace", "sortByRace", "sortByTime", "sortByConf",
     "panelPace", "panelStable", "panelOdds", "panelSpeed", "panelIndex", "panelAi", "panelMatch", "panelMemo",
   ]) {
     els[id] = document.getElementById(id);
@@ -83,6 +83,7 @@ function bindEvents() {
   });
 
   els.sortByRace?.addEventListener("click", () => setSortMode("race"));
+  els.sortByTime?.addEventListener("click", () => setSortMode("time"));
   els.sortByConf?.addEventListener("click", () => setSortMode("conf"));
   els.backToList?.addEventListener("click", () => backToList());
   els.prevRace?.addEventListener("click", () => moveRace(-1));
@@ -93,12 +94,14 @@ function bindEvents() {
 /* ------------------------------- views ------------------------------- */
 function showListView() {
   state.view = "list";
+  delete document.body.dataset.course;
   if (els.listView) els.listView.hidden = false;
   if (els.raceView) els.raceView.hidden = true;
 }
 
 function showRaceView() {
   state.view = "race";
+  document.body.dataset.course = "ダ";
   if (els.listView) els.listView.hidden = true;
   if (els.raceView) els.raceView.hidden = false;
   window.scrollTo(0, 0);
@@ -146,7 +149,7 @@ function moveRace(direction) {
 }
 
 function setSortMode(mode) {
-  const next = mode === "conf" ? "conf" : "race";
+  const next = ["time", "conf"].includes(mode) ? mode : "race";
   if (state.sortMode === next) return;
   state.sortMode = next;
   writeStoredSortMode(next);
@@ -155,19 +158,21 @@ function setSortMode(mode) {
 }
 
 function renderSortToggle() {
-  const conf = state.sortMode === "conf";
-  els.sortByRace?.classList.toggle("active", !conf);
-  els.sortByConf?.classList.toggle("active", conf);
-  els.sortByRace?.setAttribute("aria-pressed", String(!conf));
-  els.sortByConf?.setAttribute("aria-pressed", String(conf));
+  for (const [mode, button] of [["race", els.sortByRace], ["time", els.sortByTime], ["conf", els.sortByConf]]) {
+    button.classList.toggle("active", mode === state.sortMode);
+    button.setAttribute("aria-pressed", String(mode === state.sortMode));
+  }
 }
 
 function readStoredSortMode() {
-  try { return localStorage.getItem(SORT_KEY) === "conf" ? "conf" : "race"; } catch { return "race"; }
+  try {
+    const mode = localStorage.getItem(SORT_KEY);
+    return ["time", "conf"].includes(mode) ? mode : "race";
+  } catch { return "race"; }
 }
 
 function writeStoredSortMode(value) {
-  try { localStorage.setItem(SORT_KEY, value === "conf" ? "conf" : "race"); } catch { /* private mode */ }
+  try { localStorage.setItem(SORT_KEY, value); } catch { /* private mode */ }
 }
 
 function listStatusText() {
@@ -284,7 +289,7 @@ async function loadRace(raceKey) {
   state.currentRaceKey = raceKey;
   const listed = state.races.find((race) => race.race_key === raceKey);
   if (els.raceViewTitle && listed) {
-    els.raceViewTitle.textContent = `${listed.place_name || ""}${listed.race_num ?? ""}R ${raceDisplayName(listed)}`.trim();
+    els.raceViewTitle.textContent = `${listed.place_name || ""}${listed.race_num ?? ""}R  ${listed.post_time || ""}  ${raceDisplayName(listed)}`.trim();
   }
   showRaceView();
   renderRaceBoard();
@@ -295,8 +300,11 @@ async function loadRace(raceKey) {
   state.odds = null;
   state.fullRaceLoadingKey = "";
   try {
-    state.raceDetail = state.demo ? demoRace(raceKey) : await apiGet(`/api/race?race_key=${encodeURIComponent(raceKey)}&include_page=0`);
-    const detail = state.raceDetail.race;
+    const data = state.demo ? demoRace(raceKey) : await apiGet(`/api/race?race_key=${encodeURIComponent(raceKey)}&include_page=0`);
+    if (state.currentRaceKey !== raceKey) return;
+    state.raceDetail = data;
+    const detail = data.race;
+    if (detail && listed?.post_time) detail.post_time ||= listed.post_time;
     if (listed && detail && listed.generated_at === detail.generated_at &&
         raceConfidence(listed) && !raceConfidence(detail)) {
       const line = listed.eval_list_text.split("\n").find(line => line.startsWith("上位評価の信頼度"));
@@ -311,6 +319,7 @@ async function loadRace(raceKey) {
     void loadOdds();
     void ensureFullRaceForActiveTab();
   } catch (err) {
+    if (state.currentRaceKey !== raceKey) return;
     state.raceDetail = null;
     state.parsed = null;
     renderAllPanels();
@@ -333,6 +342,7 @@ async function ensureFullRace() {
   try {
     const fullDetail = await apiGet(`/api/race?race_key=${encodeURIComponent(raceKey)}`);
     if (state.currentRaceKey !== raceKey) return;
+    if (fullDetail.race) fullDetail.race.post_time ||= state.raceDetail?.race?.post_time;
     state.raceDetail = fullDetail;
     state.parsed = parsePrediction(state.raceDetail);
     renderAllPanels();
@@ -455,75 +465,63 @@ function raceHasMemo(race) {
   return ids.some((id) => state.notedUmaIds.has(String(id)));
 }
 
-// レース一覧ボード。レース順＝競馬場ごとの列（横並び・横スクロール）、
-// 信頼度順＝全レースをB以上のカバー度順に並べた1列。
+// レース順は各場の同じRを横に揃え、発走順とカバー順は場をまたいで比較する。
 function renderRaceBoard() {
+  const board = els.raceRail;
+  board.className = "race-board";
   if (!state.races.length) {
-    els.raceRail.className = "race-board";
-    renderEmpty(els.raceRail, "該当レースなし", "Macで予想生成後、Supabaseへ同期されると表示されます。");
+    renderEmpty(board, "該当レースなし", "Macで予想生成後、Supabaseへ同期されると表示されます。");
     return;
   }
-  els.raceRail.className = `race-board ${state.sortMode === "conf" ? "is-flat" : "is-grouped"}`;
-  if (state.sortMode === "conf") renderFlatBoard(state.races);
-  else renderGroupedBoard(state.races);
-}
-
-// 競馬場ごとに1列。列内は R 昇順。
-function renderGroupedBoard(races) {
-  const order = [];
-  const byPlace = new Map();
-  for (const race of races) {
-    const place = race.place_name || "—";
-    if (!byPlace.has(place)) {
-      byPlace.set(place, []);
-      order.push(place);
+  const grouped = state.sortMode === "race";
+  board.classList.add(grouped ? "is-grouped" : "is-flat");
+  const grid = document.createElement("div");
+  grid.className = "race-grid";
+  const places = [...new Set(state.races.map(r => r.place_name))];
+  const single = !grouped || places.length === 1;
+  grid.classList.toggle("single", single);
+  grid.style.setProperty("--places", grouped ? places.length : 1);
+  const cell = (cls, text) => {
+    const div = document.createElement("div");
+    div.className = cls;
+    div.textContent = text;
+    grid.appendChild(div);
+    return div;
+  };
+  const head = title => {
+    const el = cell("track-col-head", title);
+    const labels = document.createElement("span");
+    labels.textContent = "B以上カバー";
+    el.appendChild(labels);
+  };
+  if (grouped) {
+    cell("rg-corner", "R");
+    const byPlace = places.map(place => {
+      const list = state.races.filter(r => r.place_name === place);
+      head(`${place}　発走時刻`);
+      return new Map(list.map(r => [Number(r.race_num), r]));
+    });
+    const nums = [...new Set(state.races.map(r => Number(r.race_num)))].sort((a,b) => a-b);
+    for (const num of nums) {
+      cell("rg-num", `${num}R`);
+      for (const races of byPlace) {
+        const race = races.get(num);
+        if (race) grid.appendChild(buildRaceRow(race, {showPlace: false}));
+        else cell("rg-blank", "");
+      }
     }
-    byPlace.get(place).push(race);
+  } else {
+    const timeOrder = state.sortMode === "time";
+    head(timeOrder ? "競馬場・発走時刻順" : "競馬場・B以上のカバー度順");
+    const races = [...state.races].sort((a,b) => {
+      const diff = timeOrder
+        ? (postMinutes(a.post_time) ?? Infinity) - (postMinutes(b.post_time) ?? Infinity)
+        : confidenceScore(b) - confidenceScore(a);
+      return diff || String(a.place_name).localeCompare(String(b.place_name),"ja") || numVal(a.race_num) - numVal(b.race_num);
+    });
+    for (const race of races) grid.appendChild(buildRaceRow(race, {showPlace: true}));
   }
-  const cols = order.map((place) => {
-    const list = [...byPlace.get(place)].sort((a, b) => numVal(a.race_num) - numVal(b.race_num));
-    return buildTrackColumn(place, list);
-  });
-  // その日1場だけなら列を横幅いっぱいに広げる（2列想定の幅制限を外す）。
-  els.raceRail.classList.toggle("is-single", order.length === 1);
-  els.raceRail.replaceChildren(...cols);
-}
-
-// B以上のカバー度順の1列。同点は競馬場名→R番号で安定させる。各行に競馬場も表示する。
-function renderFlatBoard(races) {
-  const list = [...races].sort((a, b) => {
-    const d = confidenceScore(b) - confidenceScore(a);
-    if (d) return d;
-    const p = String(a.place_name || "").localeCompare(String(b.place_name || ""), "ja");
-    if (p) return p;
-    return numVal(a.race_num) - numVal(b.race_num);
-  });
-  const col = document.createElement("div");
-  col.className = "track-col is-flatcol";
-  const head = document.createElement("div");
-  head.className = "track-col-head";
-  head.innerHTML = `<div class="tch-place">B以上のカバー度順<span class="tch-kaisai">${list.length}R</span></div>`;
-  col.appendChild(head);
-  const body = document.createElement("div");
-  body.className = "track-col-body";
-  for (const race of list) body.appendChild(buildRaceRow(race, { showPlace: true }));
-  col.appendChild(body);
-  els.raceRail.replaceChildren(col);
-}
-
-function buildTrackColumn(place, races) {
-  const col = document.createElement("div");
-  col.className = "track-col";
-  col.dataset.place = place;
-  const head = document.createElement("div");
-  head.className = "track-col-head";
-  head.innerHTML = `<div class="tch-place">${escapeHtml(place)}<span class="tch-kaisai">${races.length}R</span></div>`;
-  col.appendChild(head);
-  const body = document.createElement("div");
-  body.className = "track-col-body";
-  for (const race of races) body.appendChild(buildRaceRow(race, { showPlace: false }));
-  col.appendChild(body);
-  return col;
+  board.replaceChildren(grid);
 }
 
 // 1レース分の行（netkeiba一覧風）。クリックで予想ビューへ。
@@ -543,23 +541,24 @@ function buildRaceRow(race, { showPlace }) {
     memo ? "has-memo" : "",
   ].filter(Boolean).join(" ");
 
-  const numLabel = showPlace
-    ? `${escapeHtml(String(race.place_name || "").slice(0, 1))}${escapeHtml(String(race.race_num ?? "?"))}`
-    : `${escapeHtml(String(race.race_num ?? "?"))}R`;
+  const numLabel = escapeHtml(`${race.place_name || ""}${race.race_num ?? "?"}R`);
 
   // クラスは名前欄に入っているので重複を避け、グレード(重賞/OP/L)のときだけバッジを出す。
-  const gradeBadge = (meta.grade && meta.isSpecial)
+  const gradeBadge = (meta.grade && meta.isSpecial && !/[（(](?:Ｇ|G|Jpn)/.test(meta.name))
     ? `<span class="rl-grade grade-${meta.gradeCls}">${escapeHtml(meta.grade)}</span>`
     : "";
 
   const conf = raceConfidence(race);
   const confBadge = conf
-    ? `<span class="rb-conf ${conf.cls}" title="B以上で3着以内を占める目安。最高点馬の勝率とは別です">B以上カバー ${conf.level} ${conf.score}点</span>`
+    ? `<span class="rb-conf ${conf.cls}" title="B以上で3着以内を占める目安。最高点馬の勝率とは別です">${conf.level} ${conf.score}点</span>`
     : "";
   const counts = tierCounts(race);
   let axis = "";
   const warnings = raceCautions(race);
-  if (warnings.length) {
+  const noAnchor = !(counts.S || counts.A) && !!(counts.B || counts.C || counts.D || counts.E);
+  if (noAnchor) {
+    axis = '<span class="rl-axis rl-caution" title="S・A評価なし">軸候補なし</span>';
+  } else if (warnings.length) {
     axis = warnings.map(note =>
       `<span class="rl-axis rl-caution" title="${escapeHtml(note)}">${escapeHtml(note.split("（")[0])}</span>`
     ).join("");
@@ -569,7 +568,7 @@ function buildRaceRow(race, { showPlace }) {
       : '<span class="rl-axis" title="S・A評価が合計1頭">単独軸</span>';
   }
   const info = state.nerai[race.race_key];
-  const neraiBadge = !warnings.length && info?.isTarget
+  const neraiBadge = !noAnchor && !warnings.length && info?.isTarget
     ? `<span class="rb-nerai" title="同競馬場での対戦やS/A同士の直接対決に該当する馬が${info.count}頭 → 狙いやすいレース">狙</span>`
     : "";
 
@@ -577,23 +576,20 @@ function buildRaceRow(race, { showPlace }) {
   const headTxt = meta.headCount ? `${meta.headCount}頭` : "";
   const resultTxt = race.has_result ? '<span class="rl-done">結果</span>' : "";
 
+  button.title = `${race.place_name}${race.race_num}R　${race.post_time || "時刻未定"}　${meta.name}`;
+  button.setAttribute("aria-label", [button.title, distTxt, headTxt, conf && `B以上カバー ${conf.level} ${conf.score}点`, ...warnings].filter(Boolean).join(" "));
   button.innerHTML = `
-    <span class="rl-num">${numLabel}${memo ? '<i class="memo-dot" title="メモ有り"></i>' : ""}</span>
+    ${showPlace ? `<span class="rl-num">${numLabel}</span>` : ""}
+    <span class="rl-time">${escapeHtml(race.post_time || "未定")}${memo ? '<i class="memo-dot" title="メモ有り"></i>' : ""}</span>
     <span class="rl-main">
-      <span class="rl-line1">
-        <span class="rl-name">${escapeHtml(meta.name || raceDisplayName(race))}</span>
-        ${gradeBadge}
-        <span class="rl-flex"></span>${confBadge}
-      </span>
+      <span class="rl-line1"><span class="rl-name">${escapeHtml(meta.name || raceDisplayName(race))}</span>${gradeBadge}</span>
       <span class="rl-line2">
-        ${race.post_time ? `<span class="rl-time">${escapeHtml(race.post_time)}</span>` : ""}
         <span class="rl-dist">${escapeHtml(distTxt)}</span>
         ${headTxt ? `<span class="rl-head">${escapeHtml(headTxt)}</span>` : ""}
-        ${resultTxt}
-        <span class="rl-flex"></span>
-        ${axis}${neraiBadge}
+        ${resultTxt}${axis}${neraiBadge}
       </span>
     </span>
+    ${confBadge}
   `;
   button.addEventListener("click", () => void loadRace(race.race_key));
   return button;
@@ -605,13 +601,12 @@ function scrollBoardToUpcoming() {
   if (!board || state.view !== "list") return;
   const row = board.querySelector(".rl-row.is-upcoming");
   if (!row) { board.scrollLeft = 0; return; }
-  const col = row.closest(".track-col");
-  if (col) board.scrollLeft = Math.max(0, col.offsetLeft - 8);
+  board.scrollLeft = Math.max(0, row.offsetLeft - board.offsetLeft + row.offsetWidth - board.clientWidth);
 }
 
 // 一覧の表示に要る項目を race から取り出す。
 function parseRaceMeta(race) {
-  const name = String(race.race_name || "").trim();
+  const name = String(race.race_name || "").split("詳細")[0].trim().replace(/\s+/g, " ");
   const course = String(race.course || "");
   const surface = /芝/.test(course) ? "芝" : "ダ";
   const dist = race.dist || (course.match(/\d{3,4}/) || [""])[0];
@@ -619,7 +614,7 @@ function parseRaceMeta(race) {
   // 名前が付いた特別・重賞は背景色で強調。単なるクラス条件（Ｃ３(一)等）は平場扱い。
   const isSpecial = !!grade
     || /特別|賞|杯|カップ|記念|ステークス|ダービー|オークス|マイル|オープン|Jpn|Ｇ[ⅠⅡⅢ]/.test(name);
-  const headCount = Object.keys(race.uma_ids || {}).length;
+  const headCount = Object.keys(race.grades || {}).length || Object.keys(race.uma_ids || {}).length;
   return { name, surface, dist, grade, gradeCls: grade ? "g" : "", isSpecial, headCount };
 }
 
@@ -894,7 +889,7 @@ function renderStable() {
   }
   const help=document.createElement("p");
   help.className="stable-help";
-  help.textContent="軸馬は最高ランクの馬から選びます。談話の先頭が◎なら＋3点、△なら−3点、その他は補正なし。能力ランクと最高点は変わりません。馬名を押すと「出走馬分析」に移動します。";
+  help.textContent="軸馬はS・Aのうち最高ランクから選び、該当馬がいない場合は見送ります。談話の先頭が◎なら＋3点、△なら−3点、その他は補正なし。能力ランクと最高点は変わりません。馬名を押すと「出走馬分析」に移動します。";
   panel.replaceChildren(intro,table,help);
 }
 
@@ -1155,7 +1150,17 @@ function renderEval() {
     .map((line) => line.replace(/^【(?:総合評価|評価一覧)】\s*/, ""))
     .map(filterEvalChokyoLine)
     .filter((line) => line.trim());
-  const picks = state.raceDetail.axis || [];
+  const tiers = tierCounts(race);
+  const noAnchor = !(tiers.S || tiers.A) && !!(tiers.B || tiers.C || tiers.D || tiers.E);
+  const picks = noAnchor ? [] : state.raceDetail.axis || [];
+  if (noAnchor && !lines.some(line => line.startsWith("軸候補なし"))) {
+    lines.splice(1, 0, "軸候補なし　S・A評価なし");
+  }
+  const heading = document.createElement("div");
+  heading.className = "eval-head";
+  heading.innerHTML = "<strong>総合評価</strong><span>＋で印を設定</span>";
+  if (Object.keys(parsed.umaMap).length) heading.lastChild.append("　馬番で分析へ");
+  wrap.appendChild(heading);
   if (picks.length) {
     const label = picks.length > 1 ? "軸馬候補（同点）" : "軸馬";
     const summary = picks.map(p => {
@@ -1164,11 +1169,21 @@ function renderEval() {
     });
     lines.splice(lines[1]?.startsWith("最高点") ? 2 : 1, 0, label + " " + summary.join(" ／ "));
   }
+  // 評価行だけをランク別に分ける。注記中の馬番は元の行に残す。
+  if (/^(?:[SABCDE](?:\[\d+\])+\s*)+$/.test(lines[0])) {
+    for (const [, grade, nums] of lines.shift().matchAll(/([SABCDE])((?:\[\d+\])+)/g)) {
+      const row = document.createElement("div");
+      row.className = "eval-rank-row";
+      row.innerHTML = `<b class="rank-${grade}">${grade}</b><span class="eval-rank-items">${evalLineHtml(nums, noted)}</span>`;
+      wrap.appendChild(row);
+    }
+  }
   for (const line of lines) {
     const row = document.createElement("div");
     row.className = line.startsWith("最高点") ? "eval-line score-leader" : "eval-line";
+    if (line.startsWith("予想判断　") || line.startsWith("軸候補なし")) row.classList.add("rl-caution");
     if (line.startsWith("軸馬")) row.classList.add("axis-pick");
-    if (line.startsWith("予想判断　")) row.classList.add("rl-caution");
+    if (line.startsWith("D評価再確認")) row.classList.add("oi-review");
     row.innerHTML = evalLineHtml(line, noted);
     wrap.appendChild(row);
   }
@@ -1180,6 +1195,28 @@ function renderEval() {
     wrap.appendChild(legend);
   }
 
+  for (const chip of wrap.querySelectorAll(".eval-chip")) {
+    const num = chip.querySelector(".mark-btn").dataset.uma;
+    const info = parsed.umaMap[num];
+    if (!info) continue;
+    const jump = document.createElement("button");
+    jump.type = "button";
+    jump.className = "horse-jump";
+    jump.title = `${num}番 ${info.name}の出走馬分析`;
+    jump.setAttribute("aria-label", jump.title);
+    jump.appendChild(chip.lastChild);
+    if (chip.closest(".eval-rank-row")) jump.firstChild.textContent = num;
+    chip.appendChild(jump);
+    jump.addEventListener("click", () => {
+      showTab("ai");
+      const header = els.panelAi.querySelector(`.horse-header .mark-btn[data-uma="${num}"]`)?.closest(".horse-header");
+      if (header) {
+        header.tabIndex = -1;
+        header.focus({preventScroll: true});
+        header.scrollIntoView({block: "center"});
+      }
+    });
+  }
   els.raceSummary.replaceChildren(wrap);
   bindMarks(wrap);
 }
@@ -1212,7 +1249,7 @@ function evalLineHtml(line, noted) {
   // 各馬番[N]の前に印ボタンを差し込み、メモ有りなら太字化。
   h = h.replace(/\[(\d{1,2})\]/g, (m, n) => {
     const num = noted.has(String(n)) ? `<strong class="memo-num">[${n}]</strong>` : `[${n}]`;
-    return `<span class="eval-chip"><span class="mark-btn" data-uma="${n}"></span>${num}</span>`;
+    return `<span class="eval-chip"><button type="button" class="mark-btn" aria-label="${n}番の予想印" data-uma="${n}"></button>${num}</span>`;
   });
   // 当日横断の調教上位は赤字（🕰️注目欄）。エンジンが [[R]]…[[/R]] で囲む。
   h = h.replace(/\[\[R\]\]/g, '<span class="chokyo-red">').replace(/\[\[\/R\]\]/g, "</span>");
@@ -1706,10 +1743,9 @@ function setStatus(text) {
 function summaryLine() {
   const race = state.raceDetail?.race;
   if (!race) return "待機中";
-  const dist = race.course || (race.dist ? `${race.dist}m` : "");
+  const dist = (race.course || (race.dist ? `${race.dist}m` : "")).replace(race.place_name || "", "").trim();
   const parts = [
-    `${race.place_name}${race.race_num}R`,
-    race.race_name || "",
+    formatDate(race.date),
     dist,
     race.post_time ? `${race.post_time}発走` : "",
     state.raceDetail.resultsAvailable === false ? "結果データを取得できません" : "",

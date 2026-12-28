@@ -21,3 +21,6 @@ assert.equal(pick("◎","○",details.replace("59点","60点")).length,2);
 assert.equal(pick("◎","△",details.replace("54点","80点"))[0].n,2);
 assert.deepEqual(pick("◎","△",details.split("③")[0]),[]);
 assert.deepEqual(axisPicks(ranks,details)[0].adjustment,0);
+
+// 混戦でB以下しか残らないときは、コメントが強くても軸馬を出さない。
+assert.deepEqual(axisPicks({"ピュアクローム":"B","エルキーオ":"B","アクシュラ":"C"},details),[]);
