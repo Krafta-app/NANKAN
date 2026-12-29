@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261229_oi_a"
+SCORE_POLICY_VERSION = "v20261229_oi_h2h"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -7231,6 +7231,12 @@ def calculate_horse_scores(
               and str(umaban) in ability_feats and ability_allocation_enabled()):
             apply_oi_transfer(scored_data[umaban], horse_data.get("hist"))
 
+    if current_course == "大井" and not is_newcomer and not is_jra_exchange:
+        active = {u: _norm_horse_name(h["name"]) for u, h in horses_data.items() if not h.get("scratched")}
+        losses = oi_h2h.collect(e_history, e_day, _dist_to_int(current_dist), r_num, active)
+        for u, records in losses.items():
+            scored_data[u]["oi_losses"] = records
+
     apply_no_relative_scores(scored_data)
     apply_ability_allocation(scored_data)
 
@@ -7546,6 +7552,8 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
                     if not horses[u].get("scratched"))):
         from oi_grade_review import review
         result = review(result, horses, rows, names, totals)
+        if os.getenv("NANKAN_OI_H2H", "1").lower() not in ("0", "false"):
+            result = oi_h2h.review(result, horses, rows, names, totals)
     return result
 
 
@@ -9643,6 +9651,7 @@ def _corner_order_from_history(runners, course, distance, field_size):
 from pace_intent import apply_rider_profiles, intent, order_front
 import corner_model
 import oi_policy
+import oi_h2h
 import grade_policy
 
 
@@ -9782,6 +9791,9 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     # 談話は表示専用。全ての展開推定・隊列モデルには空の入力を渡す。
     display_comments = danwa_data
     danwa_data = {}
+    # 調教順位反映時に隊列を再計算するので、初回の保護条件は持ち越さない。
+    for horse in horses_data.values():
+        horse.pop("oi_h2h_protected", None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
     horses_data = {u: h for u, h in horses_data.items() if not h.get("scratched")}
@@ -10469,7 +10481,10 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             )
 
     if projected_used and current_place == "大井" and oi_policy.enabled():
-        for u, (points, note) in oi_policy.adjust(horses_data, projected, horse_patterns).items():
+        adjustments = oi_policy.adjust(horses_data, projected, horse_patterns)
+        for u in oi_h2h.protected(projected, adjustments):
+            horses_data[u]["oi_h2h_protected"] = True
+        for u, (points, note) in adjustments.items():
             if points:
                 pace_bonus_map[str(u)] = pace_bonus_map.get(str(u), 0) + points
             tenkai_text += f"◆好走条件　{_circled_num(u)}{horses_data[u]['name']}　{note}（展開{points:+d}点）\n"
@@ -10552,7 +10567,7 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
             no_anchor = next((sc.get("no_anchor") for sc in scored_data.values() if sc and sc.get("no_anchor")), "")
             if no_anchor:
                 eval_text += f"\n軸候補なし　{no_anchor}（S・Aなし）"
-            for grade in ("S", "E"):
+            for grade in ("S", "D", "E"):
                 for u in rank_map[grade]:
                     sc = scored_data.get(str(u)) or scored_data.get(u) or {}
                     why = sc.get("boundary_note")

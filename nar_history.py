@@ -212,7 +212,7 @@ class RunRow:
     """1頭ぶんの出走記録。"""
 
     __slots__ = (
-        "place", "day", "rno", "umaban", "waku", "horse", "sex", "age",
+        "place", "day", "rno", "umaban", "waku", "horse", "birth", "sex", "age",
         "jockey", "trainer", "owner", "carried", "body_weight", "body_diff",
         "rank", "time_sec", "agari", "pop", "dist", "field_size", "baba",
         "surface", "race_name", "condition", "pas",
@@ -221,13 +221,14 @@ class RunRow:
     def __init__(self, place, day, rno, umaban, waku, horse, sex, age, jockey,
                  trainer, owner, carried, body_weight, body_diff, rank, time_sec,
                  agari, pop, dist=0, field_size=0, baba="", surface="",
-                 race_name="", condition="", pas=""):
+                 race_name="", condition="", pas="", birth=""):
         self.place = place
         self.day = day
         self.rno = rno
         self.umaban = umaban
         self.waku = waku
         self.horse = horse
+        self.birth = birth
         self.sex = sex
         self.age = age
         self.jockey = jockey
@@ -469,6 +470,7 @@ def _build(located: Mapping[str, Mapping[str, Tuple[Path, str]]],
                 place=place, day=day, rno=rno, umaban=umaban,
                 waku=_to_int(row.get("枠番"), 0) or 0,
                 horse=horse,
+                birth=_text(row.get("生年月日")) or (old.birth if old else ""),
                 sex=_text(row.get("性")),
                 age=_to_int(row.get("齢"), 0) or 0,
                 jockey=_text(row.get("騎手名")),
