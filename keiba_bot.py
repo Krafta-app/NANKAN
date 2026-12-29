@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261229_oi_h2h"
+SCORE_POLICY_VERSION = "v20261230_nankan_select"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -3603,6 +3603,7 @@ def _rebuild_race_with_chokyo(p, red_here, rank_here=None):
             horse_patterns=p.get("horse_patterns"),
             chokyo_front_umabans={str(ub) for ub in red_here},
             race_title=p.get("header1", ""),
+            race_day=datetime(int(p["year"]),int(p["month"]),int(p["day"])).date(),
         )
         for sd in scored_data.values():
             sd.pop("score_pace", None)
@@ -7517,7 +7518,7 @@ def debut_grades(totals):
 
 
 def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
-                    oi_extension=None, specialized=None, adaptive=None, oi_a_review=None):
+                    oi_extension=None, specialized=None, adaptive=None, oi_a_review=None, oi_week=None):
     """素点、直接対戦等を確定した後、レース種別ごとのS・E条件を適用。"""
     for sc in scores.values():
         if sc is not None:
@@ -7545,6 +7546,7 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
     totals = {u: _deterministic_total(sc) for u,sc in rows.items()}
     result = grade_policy.apply(result, horses, rows, names, totals, race_title,
                                 is_debut_race(race_title), adaptive=adaptive)
+    before_week = None
     if oi_a_review is None:
         oi_a_review = os.getenv("NANKAN_OI_A_REVIEW", "1").lower() in ("1", "true")
     if (oi_a_review and adaptive and place == "大井" and rows
@@ -7553,7 +7555,17 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
         from oi_grade_review import review
         result = review(result, horses, rows, names, totals)
         if os.getenv("NANKAN_OI_H2H", "1").lower() not in ("0", "false"):
+            before_losses = result
             result = oi_h2h.review(result, horses, rows, names, totals)
+            before_week = result
+            if oi_week is None:
+                oi_week = os.getenv("NANKAN_OI_WEEK", "1").lower() not in ("0", "false")
+            if oi_week:
+                from oi_grade_review import review_positions
+                result = review_positions(result, before_losses, horses, rows, names, totals)
+    if (adaptive and nankan_tactics.enabled() and
+            all(sc.get('grade_kind')==grade_policy.ORDINARY for u,sc in rows.items() if not horses[u].get('scratched'))):
+        result = nankan_tactics.review(before_week or result, result, horses, rows, names, totals)
     return result
 
 
@@ -9652,6 +9664,7 @@ from pace_intent import apply_rider_profiles, intent, order_front
 import corner_model
 import oi_policy
 import oi_h2h
+import nankan_tactics
 import grade_policy
 
 
@@ -9787,13 +9800,16 @@ def is_debut_race(title):
 
 
 def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_patterns=None,
-                        chokyo_front_umabans=None, race_title=""):
-    # 談話は表示専用。全ての展開推定・隊列モデルには空の入力を渡す。
+                        chokyo_front_umabans=None, race_title="", race_day=None):
+    # 談話は表示と選別案のペース補正だけに使い、基礎の隊列と点数を固定する。
     display_comments = danwa_data
     danwa_data = {}
     # 調教順位反映時に隊列を再計算するので、初回の保護条件は持ち越さない。
     for horse in horses_data.values():
         horse.pop("oi_h2h_protected", None)
+        horse.pop("oi_front_rank", None)
+        for key in ("tactic_rank","tactic_place","tactic_merit"):
+            horse.pop(key,None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
     horses_data = {u: h for u, h in horses_data.items() if not h.get("scratched")}
@@ -10423,7 +10439,33 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         else: pos_groups["後方"].append(_candidate_text(p))
     
     pace_map = {"ハイペース": "H", "スローペース": "S", "やや速いペース": "M~H", "ミドルペース": "M"}
+    if (current_place == "大井" and not mixed and dm
+            and os.getenv("NANKAN_OI_WEEK", "1").lower() not in ("0", "false")):
+        import oi_tempo
+        forecast = oi_tempo.predict(horses_data, curr_dist, race_title or current_distance_str)
+        if forecast:
+            pace, explanation = forecast
     pace_abbrev = pace_map.get(pace, pace)
+    # 検証時と同じく基礎点は旧隊列で確定し、選別後の順位を最終評価と表示に使用する。
+    bonus_order = with_corners
+    if (race_day and current_place in grade_policy.COURSES and dm and nar_bridge is not None
+            and nankan_tactics.enabled() and len(with_corners)>=3):
+        prior_order=[p['umaban'] for p in with_corners]
+        selected=nankan_tactics.forecast(nar_bridge.history(),race_day,current_place,curr_dist,
+            race_title or current_distance_str,horses_data,prior_order,pace_abbrev,display_comments or {},mixed)
+        if selected:
+            chosen,pace_abbrev=selected
+            explanation={'H':'前半は同距離の標準より速い見込み。','S':'前半は同距離の標準より遅い見込み。',
+                         'M':'前半は同距離の標準に近い見込み。'}[pace_abbrev]
+            if chosen!=prior_order:
+                with_corners=[dict(pred_by_umaban[u],est_pos=i,solo_column=(i==1)) for i,u in enumerate(chosen,1)]
+                leader,second=with_corners[:2]
+                front_notes=[f"ハナ候補は{horse_label(leader)}。\n番手候補は{horse_label(second)}。"]
+                if len(chosen)>=5:
+                    front_notes.append("\n\n◆前5頭（想定順） "+" → ".join(horse_label(p) for p in with_corners[:5]))
+                pos_groups["逃げ"]=[_candidate_text(leader,with_stable_note=True)]
+                pos_groups["先行"]=[_candidate_text(p,with_stable_note=True) for p in with_corners[1:3]]
+                pos_groups["中団"]=[_candidate_text(p) for p in with_corners[3:6]]
 
     position_lines = _pace_position_lines(with_corners + [p for p in predictions if not p["has_corner_data"]], horses_data, horse_patterns, field_size_today)
 
@@ -10445,7 +10487,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         tenkai_text += "\n".join(speeds_log) + "\n"
     
     pace_bonus_map = {}
-    ordered_predictions = with_corners
+    ordered_predictions = bonus_order
 
     # 展開加点①: 競馬場×距離の逃げ先行勝率に応じ、ペースを問わず想定隊列の前30%に+3〜7。
     front_rate, front_bonus = _course_front_bonus(current_distance_str, curr_dist)
@@ -10481,6 +10523,8 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             )
 
     if projected_used and current_place == "大井" and oi_policy.enabled():
+        for rank, u in enumerate(projected, 1):
+            horses_data[u]["oi_front_rank"] = rank
         adjustments = oi_policy.adjust(horses_data, projected, horse_patterns)
         for u in oi_h2h.protected(projected, adjustments):
             horses_data[u]["oi_h2h_protected"] = True
@@ -11785,7 +11829,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                         current_dist = _dist_m.group(1).replace(',', '') if _dist_m else "1400"
                     match_txt = _fetch_matchup_table_selenium(driver, nk_id, grades={}, horses_data=nk_data["horses"], current_course=current_course, current_dist=current_dist)
                     
-                    pace_text, pace_speed_list, pace_bonus_map = predict_pace_python(nk_data["horses"], danwa, nk_data['meta'].get('course',''), horse_patterns=horse_patterns, race_title=header1)
+                    pace_text, pace_speed_list, pace_bonus_map = predict_pace_python(nk_data["horses"], danwa, nk_data['meta'].get('course',''), horse_patterns=horse_patterns, race_title=header1, race_day=race_day)
                     details_text = _strip_chokyo_jockey_lines("\n\n".join(horse_texts))
 
                     final_text = (
@@ -11813,7 +11857,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                     continue
 
                 header1 = f"{nk_data['meta'].get('race_name','')}  {nk_data['meta'].get('course','')}  {nk_data['meta'].get('grade','')}"
-                pace_text, pace_speed_list, pace_bonus_map = predict_pace_python(nk_data["horses"], danwa, nk_data['meta'].get('course',''), horse_patterns=horse_patterns, race_title=header1)
+                pace_text, pace_speed_list, pace_bonus_map = predict_pace_python(nk_data["horses"], danwa, nk_data['meta'].get('course',''), horse_patterns=horse_patterns, race_title=header1, race_day=race_day)
                 details_text = _strip_chokyo_jockey_lines("\n\n".join(horse_texts))
 
                 if mode == "pace":

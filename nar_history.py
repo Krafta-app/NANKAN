@@ -184,11 +184,11 @@ class RaceRow:
 
     __slots__ = (
         "place", "day", "rno", "dist", "turn", "surface", "baba",
-        "tenko", "field_size", "condition", "race_name", "corner_positions", "opening",
+        "tenko", "field_size", "condition", "race_name", "corner_positions", "opening", "first_three",
     )
 
     def __init__(self, place, day, rno, dist=0, turn="", surface="", baba="",
-                 tenko="", field_size=0, condition="", race_name="", corner_positions=None, opening=None):
+                 tenko="", field_size=0, condition="", race_name="", corner_positions=None, opening=None, first_three=None):
         self.place = place
         self.day = day
         self.rno = rno
@@ -202,6 +202,7 @@ class RaceRow:
         self.race_name = race_name
         self.corner_positions = corner_positions or {}
         self.opening = opening
+        self.first_three = first_three
 
     @property
     def key(self):
@@ -430,13 +431,15 @@ def _build(located: Mapping[str, Mapping[str, Tuple[Path, str]]],
                 continue
             # 短い端数区間は次の200mを含める（テン速度と同一の区間）。
             distance = _to_int(row.get("距離"), 0) or 0
-            opening = _to_float(row.get("ハロンタイム1"))
+            raw_laps = [_to_float(row.get(f"ハロンタイム{i}")) for i in (1,2,3)]
+            opening = raw_laps[0]
             if 0 < distance % 200 < 150:
                 following = _to_float(row.get("ハロンタイム2"))
                 opening = opening + following if opening and following else None
             races[(place, day, rno)] = RaceRow(
                 place=place, day=day, rno=rno,
                 dist=distance, opening=opening,
+                first_three=round(sum(raw_laps),1) if all(raw_laps) else None,
                 turn=_text(row.get("回り")),
                 surface=_text(row.get("芝ダート区分")),
                 baba=_text(row.get("馬場")),

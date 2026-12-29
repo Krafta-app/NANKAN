@@ -1,4 +1,4 @@
-"""大井通常戦のA判定と速度首位の再評価。得点とS・D・Eの判定は維持する。"""
+"""大井通常戦の評価補正。点数とS・Eは維持する。"""
 
 
 def workout(sc):
@@ -45,4 +45,42 @@ def review(grades, horses, scores, names, totals, *, screening='narrow', speed_r
     if changed and not any(result[names[u]] in ('S', 'A') for u in active):
         for u in active:
             scores[u].setdefault('no_anchor', '調教を除いた得点と速度順位からAを見送り')
+    return result
+
+
+def review_positions(grades, before_losses, horses, scores, names, totals):
+    """大井の通常戦のみ。直接対戦や連敗で降格した馬は再昇格させない。"""
+    active = [u for u,h in horses.items() if not h.get('scratched') and names[u] in grades]
+    if len(active) < 2:
+        return grades
+    best = max(totals[u] for u in active)
+    result = dict(grades)
+    for u in active:
+        name, sc = names[u], scores[u]
+        old = grades[name]
+        if old not in ('A','C','D') or before_losses[name] != old:
+            continue
+        rank = int(horses[u].get('oi_front_rank') or 0)
+        speed = int(sc.get('common_speed_rank') or 0)
+        p = int(sc['jockey_p_base']) if sc.get('jockey_p_base') not in (None, '') else None
+        points = totals[u]
+        if old == 'A' and best - points >= 5 and (rank > 3 or (p is not None and p <= 6)):
+            new = 'B'
+            reason = f'首位と{best-points}点差、' + (f'想定{rank}番手' if rank>3 else f'騎手P{p}')
+        elif {'直接対決','前走騎手が他馬に騎乗'}.intersection(sc.get('grade_reasons') or ()):
+            continue
+        elif old == 'C' and 1 <= rank <= 3 and 1 <= speed <= 3:
+            new, reason = 'B', f'想定{rank}番手・速度{speed}位'
+        elif old == 'D' and points >= 35 and ((p or 0) >= 6 or int(sc.get('score_5') or 0) >= 40):
+            new, reason = 'C', '総合35点以上、騎手P6以上または相対40点以上'
+        elif old == 'D' and points >= 30 and 1 <= speed <= 5:
+            new, reason = 'C', f'総合30点以上・速度{speed}位'
+        else:
+            continue
+        result[name] = new
+        sc['boundary_note'] = f'{old}→{new}　{reason}'
+        sc.setdefault('grade_reasons', []).append(reason)
+    if any(grades[names[u]]=='A' for u in active) and not any(result[names[u]] in ('S','A') for u in active):
+        for u in active:
+            scores[u]['no_anchor'] = '首位との点差と先行見込み・騎手評価からAを見送り'
     return result
