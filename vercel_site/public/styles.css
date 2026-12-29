@@ -2022,3 +2022,37 @@ textarea {
 .eval-details[open] { padding-bottom: 5px; }
 .eval-details .eval-line { padding: 5px 4px; }
 .eval-details .eval-line + .eval-line { border-top: 1px dotted var(--line); }
+
+/* 展開の信頼度はB以上カバー度から独立して表示。 */
+.rl-outlook, .outlook-pair, .outlook-guide summary {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.rl-outlook { font-variant-numeric: tabular-nums; font-weight: 600; }
+.outlook-pair { gap: 4px; }
+.outlook-pair b, .outlook-lead b { color: var(--ink); }
+.outlook-pair > span, .outlook-lead { white-space: nowrap; }
+.outlook-lead { padding-inline-start: 8px; border-left: 1px solid #b9c9c5; }
+.outlook-strong, .outlook-medium, .outlook-weak {
+  font-weight: 750;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.outlook-strong { background: #d7efe3; color: #10533b; }
+.outlook-medium { background: #e1ecf8; color: #284c72; }
+.outlook-weak { background: #f8ebd4; color: #7e4714; }
+.outlook-guide { margin-bottom: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+.outlook-guide summary { display:flex; cursor:pointer; padding: 10px 12px; font-size: 13px; list-style: none; }
+.outlook-guide summary::-webkit-details-marker { display: none; }
+.outlook-guide summary::after { content: "＋"; margin-left:auto; color: var(--green); font-weight: 800; }
+.outlook-guide[open] summary::after { content: "−"; }
+.outlook-body { padding: 9px 12px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.65; }
+.outlook-body p { margin: 0 0 5px; }
+.outlook-body small { color: var(--muted); }
+@media (max-width: 760px) {
+  .rl-outlook { flex-basis: 100%; gap: 4px; }
+  .outlook-guide summary { font-size: 12px; padding: 8px; gap: 5px; }
+  .outlook-lead { padding-inline-start: 5px; }
+}

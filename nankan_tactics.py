@@ -1,4 +1,5 @@
 """南関4場の選別案。学習器の推論は標準ライブラリのみ。着順・時計は前日まで。"""
+import nankan_review
 import gzip
 import json
 import os
@@ -18,8 +19,8 @@ def weights():
     with gzip.open(Path(__file__).with_name('nankan_tactics.json.gz'),'rt',encoding='utf-8') as fp:
         return json.load(fp)
 
-def infer(kind, values):
-    (scale,bias),trees=weights()[kind]
+def infer(kind, values, models=None):
+    (scale,bias),trees=(models or weights())[kind]
     # CatBoost uses single-precision features and double-precision leaf values.
     fmt=f'{len(values)}f'
     row=struct.unpack(fmt,struct.pack(fmt,*values))
@@ -73,7 +74,7 @@ def card(history,day,course,dist,title,horses,order,pace,comments,mixed):
             prior.append([e.day.toordinal(),entry[0],event.field_size or e.field_size or 1,
                           e.rank or 99,e.dist,e.umaban,early_z(history,e.race_key),e.jockey])
             if len(prior)>=5:break
-        h[u]=dict(name=name,comment=comments.get(str(u)) or comments.get(u) or '',prior=prior)
+        h[u]=dict(name=name,jockey=m.get('jockey') or '',comment=comments.get(str(u)) or comments.get(u) or '',prior=prior)
     return dict(day=day.strftime('%Y%m%d'),course=course,cat='交流' if mixed else '通常',dist=dist,
                 title=title or '',h=h,order=order,localpace=pace)
 
@@ -159,6 +160,10 @@ def signals(x):
             add(6,u,-.15,.4,1,-.06)
     return moves
 
+def pace_value(pace, moves, model):
+    z0={'H':.5,'M~H':.32,'M':0,'S':-.5}[pace]
+    return .88*model['pace']+.12*z0+.5*sum(row[3] for row in moves[4].values())
+
 def front(x,moves,model):
     """7〜9月で選択。位置、ペース、好走の各効果を区別する。"""
     order=list(x['order'])
@@ -169,8 +174,7 @@ def front(x,moves,model):
             if order[i] in pred and pred[order[i]][0]-pred[order[0]][0]>.15*i:
                 order.insert(0,order.pop(i))
                 break
-    z0={'H':.5,'M~H':.32,'M':0,'S':-.5}[pace]
-    z=.88*model['pace']+.12*z0+.5*sum(row[3] for row in moves[4].values())
+    z=pace_value(pace,moves,model)
     pace='H' if z>.4 else 'S' if z<-.4 else 'M'
     return order,pace
 
@@ -195,8 +199,19 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
     if not model:return None
     moves=signals(x)
     new,band=front(x,moves,model)
+    data=nankan_review.index(history)
+    estimates=nankan_review.predict(data,x,features(x),infer)
+    z=pace_value(pace,moves,model)
+    confidence=nankan_review.confidence(new,band,z,estimates)
+    if course!='大井':
+        alt,leaders=nankan_review.parallel(data,x,new,z,model,estimates)
+        print(f'[展開比較] {day} {course} {title} 現行={band}{new[:5]} 試行={alt}{leaders}')
     for u,h in horses.items():
         if h.get('scratched'):continue
+        h['race_outlook']=confidence
+        if not mixed:
+            h['review_d']=(distance,x['h'][u]['prior'],estimates['placed'][u],
+                           estimates['h'].get(u,[0]*4)[3])
         h['tactic_rank']=new.index(u)+1 if u in new else 99
         h['tactic_place']=model['h'][u][3] if u in model['h'] else None
         h['tactic_merit']=sum(moves[i-1][u][2] for i in (3,6) if u in moves[i-1])
@@ -217,6 +232,11 @@ def review(base,local,horses,scores,names,totals):
         speed=int(sc.get('common_speed_rank') or 0)
         locked=bool({'直接対決','前走騎手が他馬に騎乗'}.intersection(sc.get('grade_reasons') or ())) or '2連敗' in (sc.get('boundary_note') or '')
         after,reason=decision(before,base[name],totals[u],top,speed,rank,h['tactic_merit'],h['tactic_place'],locked)
+        # 判定後のDだけが対象。対戦相手への連敗があっても同距離実績等で再評価。
+        if after=='D':
+            reason=nankan_review.rescue(h,totals[u])
+            if reason:
+                after='C'
         if after!=before:
             result[name]=after
             sc['boundary_note']=f'{before}→{after}　{reason}'

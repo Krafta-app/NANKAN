@@ -549,6 +549,7 @@ function buildRaceRow(race, { showPlace }) {
     : "";
 
   const conf = raceConfidence(race);
+  const outlook = paceConfidence(race);
   const confBadge = conf
     ? `<span class="rb-conf ${conf.cls}" title="B以上で3着以内を占める目安。最高点馬の勝率とは別です">${conf.level} ${conf.score}点</span>`
     : "";
@@ -577,7 +578,7 @@ function buildRaceRow(race, { showPlace }) {
   const resultTxt = race.has_result ? '<span class="rl-done">結果</span>' : "";
 
   button.title = `${race.place_name}${race.race_num}R　${race.post_time || "時刻未定"}　${meta.name}`;
-  button.setAttribute("aria-label", [button.title, distTxt, headTxt, conf && `B以上カバー ${conf.level} ${conf.score}点`, ...warnings].filter(Boolean).join(" "));
+  button.setAttribute("aria-label", [button.title, distTxt, headTxt, outlook?.line, conf && `B以上カバー ${conf.level} ${conf.score}点`, ...warnings].filter(Boolean).join(" "));
   button.innerHTML = `
     ${showPlace ? `<span class="rl-num">${numLabel}</span>` : ""}
     <span class="rl-time">${escapeHtml(race.post_time || "未定")}${memo ? '<i class="memo-dot" title="メモ有り"></i>' : ""}</span>
@@ -587,6 +588,7 @@ function buildRaceRow(race, { showPlace }) {
         <span class="rl-dist">${escapeHtml(distTxt)}</span>
         ${headTxt ? `<span class="rl-head">${escapeHtml(headTxt)}</span>` : ""}
         ${resultTxt}${axis}${neraiBadge}
+        ${outlook ? `<span class="rl-outlook">${paceSummary(outlook)}</span>` : ""}
       </span>
     </span>
     ${confBadge}
@@ -682,6 +684,41 @@ function raceConfidence(race) {
   if (!match || Number(match[2]) > 100) return null;
   return { level: match[1], score: Number(match[2]), cls: { 高: "conf-high", 中: "conf-mid", 低: "conf-low" }[match[1]] };
 }
+
+// 保存した予測だけを使う。旧レースと新馬は未判定のままにする。
+function paceConfidence(race) {
+  const match = (race?.eval_list_text || "").match(/^展開信頼度　ペース ([HMS])・([高中低])　逃げ (優勢|混戦|保留)$/m);
+  if (!match) return null;
+  const [line, band, level, lead] = match;
+  return { line, band, level, lead, speed: {H:"速め", M:"標準", S:"遅め"}[band] };
+}
+
+function paceSummary(info) {
+  if (!info) return "";
+  const { band, level, lead } = info;
+  const tone = { 高:"strong", 中:"medium", 低:"weak" }[level];
+  return `<span class="outlook-pair"><span>ペース <b>${band}</b></span><span class="outlook-${tone}">信頼度 ${level}</span></span>` +
+    `<span class="outlook-lead">逃げ <b>${lead}</b></span>`;
+}
+
+function paceGuide(info) {
+  const { level, lead, speed } = info;
+  const paceText = {
+    高:"標準からの差が大きい予想です。過去の一致率は74.9%（194/259戦）。",
+    中:"3つの予測が一致し、分類モデルの支持もあります。過去の一致率は56.5%（121/214戦）。",
+    低:"強い裏付けがないため、流れが変わる余地があります。過去の一致率は42.9%（278/648戦）。"
+  }[level];
+  const leadText = {
+    優勢:"逃げ候補が他馬をリード。過去の先頭的中率は64.5%（280/434戦）。",
+    混戦:"先頭が入れ替わる可能性があります。過去の先頭的中率は49.1%（322/656戦）。",
+    保留:"逃げ候補の比較に必要な過去走が不足しています。"
+  }[lead];
+  return `<summary><strong>展開</strong>${paceSummary(info)}</summary>
+    <div class="outlook-body"><p><b>ペースは${speed}</b>　${paceText}</p>
+    <p><b>逃げは${lead}</b>　${leadText}</p>
+    <small>南関4場の2026年7月1日〜12月25日を集計。前半3区間の時計と最初のコーナーの先頭で判定。数値は各区分の過去実績です。</small></div>`;
+}
+
 
 function confidenceScore(race) {
   return raceConfidence(race)?.score ?? -1;
@@ -828,6 +865,18 @@ function renderPace() {
   positionFormationLanes(panel.querySelector(".corner-formation"), Object.keys(state.raceDetail?.race?.grades || {}).length);
   const pre = panel.querySelector("pre");
   if (!pre) return;
+  const info = paceConfidence(state.raceDetail.race);
+  if (info) {
+    const guide = document.createElement("details");
+    guide.className = "outlook-guide";
+    guide.innerHTML = paceGuide(info);
+    panel.prepend(guide);
+    for (const node of pre.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE && node.textContent.includes(info.line)) {
+        node.textContent = node.textContent.replace(info.line + "\n\n", "").replace(info.line, "");
+      }
+    }
+  }
   const relations = savedPaceRelations(state.parsed.paceEl.textContent, state.parsed.umaMap || {});
   if (!relations) return;
   // 既存の印ボタンと談話を保持したまま、旧隊列の直前に読み方を挿入する。
@@ -1212,6 +1261,7 @@ function renderEval() {
 
   const lines = text.split("\n")
     .map((line) => line.replace(/^【(?:総合評価|評価一覧)】\s*/, ""))
+    .filter(line => !line.startsWith("展開信頼度　"))
     .map(filterEvalChokyoLine)
     .filter((line) => line.trim());
   const tiers = tierCounts(race);

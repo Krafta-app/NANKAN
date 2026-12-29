@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261230_nankan_select"
+SCORE_POLICY_VERSION = "v20261230_nankan_review"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -9808,7 +9808,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     for horse in horses_data.values():
         horse.pop("oi_h2h_protected", None)
         horse.pop("oi_front_rank", None)
-        for key in ("tactic_rank","tactic_place","tactic_merit"):
+        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d"):
             horse.pop(key,None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
@@ -10471,6 +10471,9 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
 
     tenkai_text = f"【展開予想】\n"
     tenkai_text += f"◆ペース予想：{pace_abbrev}：{explanation}\n\n"
+    outlook = next((h['race_outlook'] for h in horses_data.values() if h.get('race_outlook')), '')
+    if outlook:
+        tenkai_text += outlook + "\n\n"
     tenkai_text += "◆ハナと番手　" + "".join(front_notes) + "\n\n"
     tenkai_text += f"◆隊列図（内から外） {_corner_columns(with_corners)}\n"
     tenkai_text += "◆最初のコーナーまでの位置取り\n" + "\n".join(position_lines) + "\n\n"
@@ -10617,6 +10620,10 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
                     why = sc.get("boundary_note")
                     if why:
                         eval_text += f"\n{grade}判定根拠　[{u}] {why}"
+
+    outlook = next((h['race_outlook'] for h in horses_data.values() if h.get('race_outlook')), '')
+    if outlook:
+        eval_text += "\n" + outlook
 
     if scored_data and current_course == "大井":
         weak = "".join(f"[{u}]" for u in rank_map["E"]
