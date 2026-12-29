@@ -1980,3 +1980,45 @@ textarea {
 .eval-rank-row + .eval-line { margin-top: 7px; }
 .eval-rank-row .rank-D { color: #79660b; }
 .stable-table { min-width: 0; }
+
+/* 総合評価は要点を優先。詳しい判定と個別の調教は必要なときに開く。 */
+.eval-panel .eval-line { line-height: 1.65; overflow-wrap: anywhere; }
+.eval-panel > .axis-pick { padding: 6px 8px; }
+.eval-panel > .axis-pick:has(+ .axis-score) { border-radius: 5px 5px 0 0; }
+.eval-panel > .axis-score {
+  padding: 0 8px 6px;
+  border-radius: 0 0 5px 5px;
+  background: #eaf5ee;
+  color: var(--green);
+}
+.eval-panel > .score-leader { background: none; border: 0; padding: 4px 0; color: var(--ink); }
+.eval-panel > .rl-caution { margin-top: 3px; padding: 5px 8px; }
+.eval-details { border-top: 1px solid var(--line); }
+.eval-line + .eval-details { margin-top: 9px; }
+.eval-details summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 4px;
+  list-style: none;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.eval-details summary::-webkit-details-marker { display: none; }
+.eval-details summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  margin: -3px 6px 0 8px;
+}
+.eval-details[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+.eval-details summary:hover { background: var(--tint); }
+.eval-details[open] { padding-bottom: 5px; }
+.eval-details .eval-line { padding: 5px 4px; }
+.eval-details .eval-line + .eval-line { border-top: 1px dotted var(--line); }

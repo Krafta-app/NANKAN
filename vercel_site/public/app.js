@@ -1129,6 +1129,70 @@ function tierClass(tier) {
   return "low";
 }
 
+// 保存済みの予想も、本文を変えずに要点と補足に分ける。
+function evaluationGroups(lines, picks) {
+  const main = [], reasons = [], form = [];
+  const shared = new Map();
+  const leader = lines.find(line => line.startsWith("最高点 "));
+  const same = picks.length === 1 && !!leader?.startsWith("最高点 [" + picks[0].n + "]");
+  const noAnchor = lines.some(line => line.startsWith("軸候補なし"));
+  const cautions = new Set();
+  const delta = pick => pick.adjustment > 0 ? "◎＋3" : pick.adjustment < 0 ? "△−3" : "";
+  if (picks.length) {
+    const label = picks.length > 1 ? "軸馬候補（同点）" : "軸馬";
+    const summary = picks.map(p => {
+      const extra = !same && delta(p) ? "（" + delta(p) + "）" : "";
+      return "[" + p.n + "]" + p.name + " " + p.axisScore + "点" + extra;
+    });
+    main.push(label + " " + summary.join(" ／ "));
+  }
+  for (const line of new Set(lines)) {
+    const reason = line.match(/^([SABCDE]判定根拠)\s*((?:\[\d+\])+)\s*(.+)$/);
+    if (reason) {
+      const [, label, nums, why] = reason;
+      const key = label + " " + why;
+      if (!shared.has(key)) shared.set(key, {label, why, nums: new Set()});
+      for (const num of nums.match(/\[\d+\]/g)) shared.get(key).nums.add(num);
+    } else if (/^(判定区分|最終評価首位|中央・地方交流|\[\d+\]\s*点数判定)/.test(line)) {
+      reasons.push(line);
+    } else if (/^(🕰|⚡|叩2|注目理由|調教相手候補)/.test(line)) {
+      form.push(line);
+    } else if (line.startsWith("B以上のカバー度")) {
+      const [summary, details] = line.split(/　(.+)/);
+      main.push(summary);
+      if (details) reasons.push("カバー度の内訳　" + details);
+    } else if (/^予想判断\s/.test(line)) {
+      const notes = line.replace(/^予想判断\s+/, "").replace(/（[^）]*）/g, "");
+      for (const note of notes.split("／")) {
+        if (note && !(noAnchor && note === "軸再考")) cautions.add(note);
+      }
+      if (notes.includes("軸再考") || line.includes("（")) reasons.push(line);
+    } else if (line.startsWith("軸候補なし")) {
+      if (line !== "軸候補なし") reasons.push(line);
+    } else if (line === leader && same) {
+      // 軸と最高点が一致する場合、馬名と印ボタンを重ねない。
+      const extra = delta(picks[0]) ? "　軸補正 " + delta(picks[0]) : "";
+      main.splice(1, 0, line.replace(/^最高点 \[\d+\].*? (?=-?\d+点)/, "最高点 ") + extra);
+    } else {
+      main.push(line);
+    }
+  }
+  if (noAnchor || cautions.size) {
+    const title = noAnchor ? "軸候補なし" : "予想判断";
+    main.push([title, ...cautions].join("　"));
+  }
+  for (const {label, nums, why} of shared.values()) {
+    // 点数からランクが変わった説明と同じ場合は、変更前後のみを残す。
+    for (const [index, line] of reasons.entries()) {
+      if (nums.has(line.split(/\s/)[0]) && line.includes("点数判定") && line.endsWith("（" + why + "）")) {
+        reasons[index] = line.slice(0, -why.length - 2);
+      }
+    }
+    reasons.push(label + "　" + [...nums].join("") + " " + why);
+  }
+  return {main, reasons, form, same};
+}
+
 // 評価一覧を左カラムに常設表示。各馬番に予想印（◎○▲…）ボタンを付ける。
 function renderEval() {
   const parsed = state.parsed;
@@ -1161,14 +1225,6 @@ function renderEval() {
   heading.innerHTML = "<strong>総合評価</strong><span>＋で印を設定</span>";
   if (Object.keys(parsed.umaMap).length) heading.lastChild.append("　馬番で分析へ");
   wrap.appendChild(heading);
-  if (picks.length) {
-    const label = picks.length > 1 ? "軸馬候補（同点）" : "軸馬";
-    const summary = picks.map(p => {
-      const delta = p.adjustment > 0 ? "◎＋3" : p.adjustment < 0 ? "△−3" : "補正なし";
-      return "[" + p.n + "]" + p.name + " " + p.axisScore + "点（" + delta + "）";
-    });
-    lines.splice(lines[1]?.startsWith("最高点") ? 2 : 1, 0, label + " " + summary.join(" ／ "));
-  }
   // 評価行だけをランク別に分ける。注記中の馬番は元の行に残す。
   if (/^(?:[SABCDE](?:\[\d+\])+\s*)+$/.test(lines[0])) {
     for (const [, grade, nums] of lines.shift().matchAll(/([SABCDE])((?:\[\d+\])+)/g)) {
@@ -1178,14 +1234,35 @@ function renderEval() {
       wrap.appendChild(row);
     }
   }
-  for (const line of lines) {
+  const groups = evaluationGroups(lines, picks);
+  function addLine(parent, line) {
     const row = document.createElement("div");
-    row.className = line.startsWith("最高点") ? "eval-line score-leader" : "eval-line";
-    if (line.startsWith("予想判断　") || line.startsWith("軸候補なし")) row.classList.add("rl-caution");
+    row.className = "eval-line";
+    if (line.startsWith("最高点")) row.classList.add(groups.same ? "axis-score" : "score-leader");
+    if (/^(予想判断\s|軸候補なし)/.test(line)) row.classList.add("rl-caution");
     if (line.startsWith("軸馬")) row.classList.add("axis-pick");
     if (line.startsWith("D評価再確認")) row.classList.add("oi-review");
     row.innerHTML = evalLineHtml(line, noted);
-    wrap.appendChild(row);
+    parent.appendChild(row);
+  }
+  for (const line of groups.main) addLine(wrap, line);
+
+  // 詳細の遅延読み込み・メモ更新で再描画しても、同じレースなら開いたままにする。
+  const previous = els.raceSummary.querySelector(".eval-panel");
+  wrap.dataset.race = race.race_key || state.currentRaceKey;
+  for (const [id, title] of [["reasons", "判定の内訳"], ["form", "調教・速度・注目馬"]]) {
+    if (!groups[id].length) continue;
+    const section = document.createElement("details");
+    section.className = "eval-details";
+    section.dataset.section = id;
+    if (previous?.dataset.race === wrap.dataset.race) {
+      section.open = !!previous.querySelector('[data-section="' + id + '"][open]');
+    }
+    const summary = document.createElement("summary");
+    summary.textContent = title;
+    section.appendChild(summary);
+    for (const line of groups[id]) addLine(section, line);
+    wrap.appendChild(section);
   }
 
   if (noted.size) {
