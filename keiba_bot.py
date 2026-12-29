@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261229_bands"
+SCORE_POLICY_VERSION = "v20261229_oi_a"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -7511,7 +7511,7 @@ def debut_grades(totals):
 
 
 def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
-                    oi_extension=None, specialized=None, adaptive=None):
+                    oi_extension=None, specialized=None, adaptive=None, oi_a_review=None):
     """素点、直接対戦等を確定した後、レース種別ごとのS・E条件を適用。"""
     for sc in scores.values():
         if sc is not None:
@@ -7537,8 +7537,16 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
         return result
     names = {u: _norm_horse_name(h.get("name", "")) for u,h in horses.items()}
     totals = {u: _deterministic_total(sc) for u,sc in rows.items()}
-    return grade_policy.apply(result, horses, rows, names, totals, race_title,
-                              is_debut_race(race_title), adaptive=adaptive)
+    result = grade_policy.apply(result, horses, rows, names, totals, race_title,
+                                is_debut_race(race_title), adaptive=adaptive)
+    if oi_a_review is None:
+        oi_a_review = os.getenv("NANKAN_OI_A_REVIEW", "1").lower() in ("1", "true")
+    if (oi_a_review and adaptive and place == "大井" and rows
+            and all(sc.get("grade_kind") == grade_policy.ORDINARY for u, sc in rows.items()
+                    if not horses[u].get("scratched"))):
+        from oi_grade_review import review
+        result = review(result, horses, rows, names, totals)
+    return result
 
 
 def _base_grades(grades, horses, scores, locks, place=None, race_title="", *, oi_extension=None, adaptive=False):
