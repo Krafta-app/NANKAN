@@ -286,6 +286,10 @@ async function loadRaces(preserveRace = false) {
 }
 
 async function loadRace(raceKey) {
+  // 新しいレース名と直前の隊列・信頼度を同時に表示しない。
+  state.raceDetail = null;
+  state.parsed = null;
+  renderHeavyPanelsLoading();
   state.currentRaceKey = raceKey;
   const listed = state.races.find((race) => race.race_key === raceKey);
   if (els.raceViewTitle && listed) {
@@ -336,7 +340,7 @@ async function ensureFullRaceForActiveTab() {
 
 async function ensureFullRace() {
   const raceKey = state.currentRaceKey;
-  if (!raceKey || state.demo || state.raceDetail?.pageLoaded || state.fullRaceLoadingKey === raceKey) return;
+  if (!raceKey || !state.raceDetail?.race || state.demo || state.raceDetail.pageLoaded || state.fullRaceLoadingKey === raceKey) return;
   state.fullRaceLoadingKey = raceKey;
   renderHeavyPanelsLoading();
   try {
@@ -348,7 +352,7 @@ async function ensureFullRace() {
     renderAllPanels();
     setStatus(summaryLine());
   } catch (err) {
-    renderHeavyPanelsError(err.message);
+    if (state.currentRaceKey === raceKey) renderHeavyPanelsError(err.message);
   } finally {
     if (state.fullRaceLoadingKey === raceKey) state.fullRaceLoadingKey = "";
   }

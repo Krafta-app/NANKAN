@@ -12,3 +12,15 @@ for (const [band,level,lead,pct] of [["H","高","混戦",74.9],["M","中","優�
   assert.ok(paceSummary(r).includes(lead));
   assert.ok(paceGuide(r).includes(pct+"%"));
 }
+// The new heading must never be paired with the previous race's guide.
+let guide = "old";
+const state = {raceDetail:{race:{}}, parsed:{}, races:[]};
+const loadRace = require("node:vm").runInNewContext(
+  js.slice(js.indexOf("async function loadRace("),js.indexOf("async function ensureFullRaceForActiveTab("))+"\nloadRace",
+  {state, els:{},renderHeavyPanelsLoading(){guide = "";},showRaceView(){},
+    renderRaceBoard(){},renderRaceNav(){},setStatus(){},renderLoading(){},apiGet:()=>new Promise(()=>{})}
+);
+loadRace("next");
+assert.equal(guide,"");
+assert.equal(state.parsed,null);
+assert.equal(state.raceDetail,null);
