@@ -2056,3 +2056,16 @@ textarea {
   .outlook-guide summary { font-size: 12px; padding: 8px; gap: 5px; }
   .outlook-lead { padding-inline-start: 5px; }
 }
+
+.withdrawal-note {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-left: 4px solid #b85a0a;
+  background: #fff5dc;
+  color: #663504;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.withdrawal-note strong { display: block; white-space: pre-line; font-size: 15px; }
+.pace-runner.withdrawn { opacity: .5; text-decoration: line-through 2px; }
+.outlook-guide[hidden] { display: none; }

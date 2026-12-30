@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261230_nankan_review"
+SCORE_POLICY_VERSION = "v20261231_lead_pair"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -9808,7 +9808,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     for horse in horses_data.values():
         horse.pop("oi_h2h_protected", None)
         horse.pop("oi_front_rank", None)
-        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d"):
+        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger"):
             horse.pop(key,None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
@@ -10466,6 +10466,16 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                 pos_groups["逃げ"]=[_candidate_text(leader,with_stable_note=True)]
                 pos_groups["先行"]=[_candidate_text(p,with_stable_note=True) for p in with_corners[1:3]]
                 pos_groups["中団"]=[_candidate_text(p) for p in with_corners[3:6]]
+
+            challenger = horses_data[chosen[0]].get("tactic_challenger")
+            if challenger in pred_by_umaban:
+                front_notes = [note for note in front_notes
+                               if not note.lstrip().startswith(("先手は僅差", "発馬が決まれば"))]
+                if challenger != chosen[1]:
+                    front_notes.insert(1, f"\n逃げ対抗は{horse_label(pred_by_umaban[challenger])}。")
+                else:
+                    front_notes[0] = front_notes[0].replace(
+                        f"番手候補は{horse_label(second)}。", f"番手候補は{horse_label(second)}（逃げ対抗）。")
 
     position_lines = _pace_position_lines(with_corners + [p for p in predictions if not p["has_corner_data"]], horses_data, horse_patterns, field_size_today)
 

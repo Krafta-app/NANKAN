@@ -202,6 +202,7 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
     data=nankan_review.index(history)
     estimates=nankan_review.predict(data,x,features(x),infer)
     z=pace_value(pace,moves,model)
+    challenger=nankan_review.lead_pair(new,model,estimates)[1]
     confidence=nankan_review.confidence(new,band,z,estimates)
     if course!='大井':
         alt,leaders=nankan_review.parallel(data,x,new,z,model,estimates)
@@ -209,6 +210,7 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
     for u,h in horses.items():
         if h.get('scratched'):continue
         h['race_outlook']=confidence
+        h['tactic_challenger']=challenger
         if not mixed:
             h['review_d']=(distance,x['h'][u]['prior'],estimates['placed'][u],
                            estimates['h'].get(u,[0]*4)[3])

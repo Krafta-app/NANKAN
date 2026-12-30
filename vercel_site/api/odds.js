@@ -6,8 +6,8 @@ const { handleOptions, sendJson, sendError } = require("./_supabase");
 const ODDS_ROW = new RegExp(
   "<td>(\\d+)</td>\\s*" +                          // 馬番
   "<td[^>]*>\\s*<a href=\"/uma_info/(\\d+)\\.do\">([^<]+)</a>\\s*</td>\\s*" + // uma_id, 馬名
-  "<td[^>]*>\\s*([0-9.]+|[-\\u2013]+)\\s*</td>\\s*" +   // 単勝
-  "<td[^>]*>\\s*([0-9.]+-[0-9.]+|[-\\u2013]+)\\s*</td>", // 複勝(下-上)
+  "<td[^>]*>\\s*(出走取消|競走除外|取消|除外|[0-9.]+|[-－\\u2013]+)\\s*</td>\\s*" +   // 単勝
+  "<td[^>]*>\\s*([0-9.]+-[0-9.]+|[-－\\u2013]+)\\s*</td>", // 複勝(下-上)
   "g"
 );
 
@@ -21,12 +21,14 @@ function parseOdds(rawHtml) {
   while ((m = ODDS_ROW.exec(html)) !== null) {
     const [, umaban, umaId, name, tanRaw, fukuRaw] = m;
     const tan = /^[0-9.]+$/.test(tanRaw) ? Number(tanRaw) : null;
+    const withdrawal = /取消|除外/.test(tanRaw) ? tanRaw : null;
     rows.push({
+      withdrawal,
       umaban: Number(umaban),
       uma_id: umaId,
       name: name.trim(),
       tanshou: tan,
-      fukushou: /[0-9]/.test(fukuRaw) ? fukuRaw.trim() : null,
+      fukushou: !withdrawal && /[0-9]/.test(fukuRaw) ? fukuRaw.trim() : null,
       ninki: null,
     });
   }
@@ -69,3 +71,5 @@ module.exports = async function handler(req, res) {
     sendError(res, 500, "オッズの読み込みに失敗しました", err.message);
   }
 };
+
+module.exports.parseOdds = parseOdds;

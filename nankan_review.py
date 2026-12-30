@@ -124,6 +124,17 @@ def predict(data, x, features, infer):
                 h={u:infer('horse', r, models) for u,r in rows.items()})
 
 
+def lead_pair(order, model, estimates):
+    """想定隊列は動かさず、先頭に立つ可能性を2頭で示す。"""
+    if len(order) < 3:
+        return order[:2]
+    old, new = model['h'], estimates['h']
+    # 番手から1つ下がるごとに、先頭スコアに0.08の差を求める。拮抗時は前を優先。
+    scores = {u: .7 * new[u][0] + .3 * old[u][0] - .08 * i
+              for i, u in enumerate(order[1:6]) if u in new and u in old}
+    return [order[0], max(scores, key=scores.get) if scores else order[1]]
+
+
 def confidence(order, band, z, estimates):
     """検証時の区分。過去の区分別的中率を個別の的中確率には換算しない。"""
     probs = estimates['classes']

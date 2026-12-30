@@ -4,6 +4,16 @@ import nankan_tactics as nt
 
 
 class ReviewTests(unittest.TestCase):
+    def test_lead_pair(self):
+        order = list("1234567")
+        model = {"h": {u: [score] for u, score in zip(order, [.5,.2,.24,.3,0,0,.99])}}
+        self.assertEqual(nr.lead_pair(order, model, model), ["1","2"])
+        new = {"h": {"2":[.2], "3":[.24], "4":[.5], "7":[.99]}}
+        self.assertEqual(nr.lead_pair(order, model, new), ["1","4"])
+        self.assertEqual(nr.lead_pair(order, model, {"h":{}}), ["1","2"])
+        self.assertEqual(nr.lead_pair(order[:1], model, new), ["1"])
+        self.assertEqual(order, list("1234567"))
+
     def test_conditions(self):
         def reason(dist, places, points, past, score=0):
             return nr.rescue({'review_d':(dist, [[1,5,8,r,d] for r,d in past],places,score)},points)

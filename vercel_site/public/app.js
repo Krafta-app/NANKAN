@@ -14,6 +14,7 @@ const state = {
   activeTab: "pace",
   odds: null,
   oddsLoading: false,
+  oddsRequest: 0,
   oddsSort: "odds",
   fullRaceLoadingKey: "",
   view: "list",                 // "list"（レース一覧）| "race"（予想）
@@ -302,6 +303,8 @@ async function loadRace(raceKey) {
   renderLoading(els.raceSummary, "予想を読み込み中");
 
   state.odds = null;
+  state.oddsLoading = false;
+  state.oddsRequest++;
   state.fullRaceLoadingKey = "";
   try {
     const data = state.demo ? demoRace(raceKey) : await apiGet(`/api/race?race_key=${encodeURIComponent(raceKey)}&include_page=0`);
@@ -863,6 +866,41 @@ function positionFormationLanes(figure, fieldSize) {
   }
 }
 
+function withdrawalInfo(text, race, odds) {
+  if (!race?.race_id || String(race.race_id) !== String(odds?.race_id)) return null;
+  const removed = (odds.horses || []).filter(h => h.withdrawal &&
+    (!race.uma_ids?.[h.name] || String(race.uma_ids[h.name]) === String(h.uma_id)));
+  if (!removed.length) return null;
+  const numbers = new Set(removed.map(h => Number(h.umaban)));
+  const line = String(text || "").match(/^◆前5頭[^\n]*/m)?.[0] || "";
+  const order = Array.from(line.matchAll(/([①-⑳])([^\s→]+)/g), m => ({
+    n: m[1].charCodeAt(0) - 0x245f, label: m[0],
+  }));
+  const next = numbers.has(order[0]?.n) && order.find(h => !numbers.has(h.n));
+  const changes = removed.map(h => String.fromCharCode(0x245f + Number(h.umaban)) + h.withdrawal);
+  return { numbers, title: changes.join("・") + (next ? "\n繰り上げの逃げ候補 " + next.label : "") };
+}
+
+function syncWithdrawalNotice() {
+  const panel = els.panelPace;
+  if (!panel) return;
+  panel.querySelector(".withdrawal-note")?.remove();
+  const info = withdrawalInfo(state.raceDetail?.page?.data_text, state.raceDetail?.race, state.odds);
+  for (const chip of panel.querySelectorAll(".pace-runner[data-number]")) {
+    chip.classList.toggle("withdrawn", !!info?.numbers.has(Number(chip.dataset.number)));
+  }
+  const guide = panel.querySelector(".outlook-guide");
+  if (guide) guide.hidden = !!info;
+  if (!info || !panel.querySelector("pre")) return;
+  const note = document.createElement("div");
+  note.className = "withdrawal-note";
+  note.setAttribute("role", "status");
+  const title = document.createElement("strong");
+  title.textContent = info.title;
+  note.append(title, "以下は出走変更前の予想です。ペース・信頼度は再計算していません。");
+  panel.prepend(note);
+}
+
 function renderPace() {
   const panel = els.panelPace;
   renderSection(panel, state.parsed?.paceEl, "展開");
@@ -881,6 +919,7 @@ function renderPace() {
       }
     }
   }
+  syncWithdrawalNotice();
   const relations = savedPaceRelations(state.parsed.paceEl.textContent, state.parsed.umaMap || {});
   if (!relations) return;
   // 既存の印ボタンと談話を保持したまま、旧隊列の直前に読み方を挿入する。
@@ -1036,6 +1075,7 @@ function renderSpeed() {
 
 // 南関公式の単勝・複勝オッズをサーバー関数(/api/odds)経由で取得。人気は単勝昇順で導出。
 async function loadOdds() {
+  const request = ++state.oddsRequest;
   const race = state.raceDetail?.race;
   const raceId = race?.race_id ? String(race.race_id) : "";
   if (!/^\d{16}$/.test(raceId) || state.demo) {
@@ -1047,16 +1087,19 @@ async function loadOdds() {
   state.oddsLoading = true;
   setStatus(summaryLine());
   renderOdds();
+  let data;
   try {
-    const data = await apiGet(`/api/odds?race_id=${encodeURIComponent(raceId)}`);
-    state.odds = data;
+    data = await apiGet(`/api/odds?race_id=${encodeURIComponent(raceId)}`);
   } catch (err) {
-    state.odds = { error: err.message };
-  } finally {
-    state.oddsLoading = false;
-    renderOdds();
-    setStatus(summaryLine());
+    data = { error: err.message };
   }
+  if (request !== state.oddsRequest || raceId !== String(state.raceDetail?.race?.race_id)) return;
+  state.oddsLoading = false;
+  // 一時的な取得失敗で確認済みの取消を取り消さない。
+  if (!data.error || !state.odds?.horses?.some(h => h.withdrawal)) state.odds = data;
+  renderOdds();
+  syncWithdrawalNotice();
+  setStatus(summaryLine());
 }
 
 function demoOdds() {
@@ -1116,8 +1159,8 @@ function renderOdds() {
       return `<tr class="${hot.trim()}">
         <td class="odds-uma">${escapeHtml(String(h.umaban))}</td>
         <td class="odds-name"><span class="odds-name-txt">${escapeHtml(h.name || "")}</span>${tierChip}</td>
-        <td class="odds-tan"${oddsLabel ? ` style="${oddsStyle}"` : ""}>${escapeHtml(tan)}${oddsLabel ? `<small style="display:block;font-size:10px">${oddsLabel}</small>` : ""}</td>
-        <td class="odds-nin">${escapeHtml(nin)}<span class="odds-nin-suffix">人気</span></td>
+        <td class="odds-tan"${oddsLabel ? ` style="${oddsStyle}"` : ""}>${escapeHtml(h.withdrawal || tan)}${oddsLabel ? `<small style="display:block;font-size:10px">${oddsLabel}</small>` : ""}</td>
+        <td class="odds-nin">${escapeHtml(nin)}${h.ninki ? '<span class="odds-nin-suffix">人気</span>' : ""}</td>
         <td class="odds-fuku">${escapeHtml(h.fukushou || "－")}</td>
       </tr>`;
     })
