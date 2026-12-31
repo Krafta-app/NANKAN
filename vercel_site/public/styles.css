@@ -1981,7 +1981,17 @@ textarea {
 .eval-rank-row .rank-D { color: #79660b; }
 .stable-table { min-width: 0; }
 
-/* 総合評価は要点を優先。詳しい判定と個別の調教は必要なときに開く。 */
+/* 調教注目馬はランクの直下に常設し、判定の内訳だけを折りたたむ。 */
+.eval-training {
+  margin-block: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.eval-training h2 { margin: 0 0 3px; font-size: 13px; }
+.eval-training-row { display: flex; flex-wrap: wrap; column-gap: 8px; }
+.eval-training .eval-line { padding: 2px 0; }
+.eval-training .eval-chip { margin-right: 3px; }
+.eval-training .chokyo-detail { font-size: 11px; white-space: nowrap; }
 .eval-panel .eval-line { line-height: 1.65; overflow-wrap: anywhere; }
 .eval-panel > .axis-pick { padding: 6px 8px; }
 .eval-panel > .axis-pick:has(+ .axis-score) { border-radius: 5px 5px 0 0; }

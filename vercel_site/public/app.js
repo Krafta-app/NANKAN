@@ -377,35 +377,6 @@ function renderHeavyPanelsError(message) {
 }
 
 // ---- data_html から各セクションを取り出し、馬番↔uma_id↔メモ の対応表を作る ----
-// 旧予想は、その予想に保存された指数順位と近走明細だけで注目理由を復元する。
-function archivedCourseReasons(speedEl, details, race) {
-  const distance = String(race.dist || "").replace(/,/g, "");
-  if (!race.place_name || !/^\d{3,4}$/.test(distance) || !details || !speedEl) return [];
-  const leaders = new Set();
-  for (const row of speedEl.querySelectorAll(".speed-index-table tbody tr")) {
-    if (row.cells[0]?.textContent.trim() !== "1") continue;
-    const match = row.cells[1]?.textContent.match(/\[(\d+)\]/);
-    if (match) leaders.add(match[1]);
-  }
-  const reasons = [];
-  for (const block of details.split(/(?=^\[\d+\][^\n]* 騎:)/m)) {
-    const horse = block.match(/^\[(\d+)\](.+?) 騎:/);
-    if (!horse || !leaders.has(horse[1])) continue;
-    const history = block.split("【近走】")[1];
-    if (!history) continue;
-    const runs = history.split(/(?=^\d{2,4}\.\d{1,2}\.\d{1,2}\s)/m).slice(1, 6);
-    for (const run of runs) {
-      const track = run.match(/^\S+\s+([^\s\d]+)(\d{3,4})(?=\s|$)/);
-      const placing = run.match(/→([123])着/);
-      if (track?.[1] !== race.place_name || track[2] !== distance || !placing) continue;
-      reasons.push(`注目理由： [${horse[1]}]${horse[2]}　速度指数1位・近5走で${race.place_name}${distance}m ${placing[1]}着`);
-      leaders.delete(horse[1]);
-      break;
-    }
-  }
-  return reasons;
-}
-
 function parsePrediction(detail) {
   const html = detail?.page?.data_html || "";
   const race = detail?.race || {};
@@ -449,10 +420,6 @@ function parsePrediction(detail) {
       result.umaMap[umaban] = { name, uma_id: umaId, noteText };
       if (noteText || hasPattern) result.notedUmaban.add(String(umaban));
     }
-  }
-  if (!result.evalText.includes("注目理由：")) {
-    const reasons = archivedCourseReasons(result.speedEl, detail.page.data_text, race);
-    if (reasons.length) result.evalText += "\n" + reasons.join("\n");
   }
   return result;
 }
@@ -1227,7 +1194,7 @@ function tierClass(tier) {
 
 // 保存済みの予想も、本文を変えずに要点と補足に分ける。
 function evaluationGroups(lines, picks) {
-  const main = [], reasons = [], form = [];
+  const main = [], reasons = [], training = [];
   const shared = new Map();
   const leader = lines.find(line => line.startsWith("最高点 "));
   const same = picks.length === 1 && !!leader?.startsWith("最高点 [" + picks[0].n + "]");
@@ -1243,6 +1210,15 @@ function evaluationGroups(lines, picks) {
     main.push(label + " " + summary.join(" ／ "));
   }
   for (const line of new Set(lines)) {
+    // 保存済みの速度上位と、速度指数を根拠にした注目理由は総合評価に出さない。
+    if (/^(?:⚡️?\s*速度|【?速度指数|注目理由.*速度指数)/.test(line)) continue;
+    if (/^前回🕰️?\s*[:：]/.test(line)) continue;
+    const workout = line.match(/^(?:🕰️?|調教注目馬)\s*[:：]?\s*(.*)$/);
+    if (workout) {
+      const items = trainingItems(workout[1]);
+      if (items.length) training.push(items);
+      continue;
+    }
     const reason = line.match(/^([SABCDE]判定根拠)\s*((?:\[\d+\])+)\s*(.+)$/);
     if (reason) {
       const [, label, nums, why] = reason;
@@ -1251,8 +1227,8 @@ function evaluationGroups(lines, picks) {
       for (const num of nums.match(/\[\d+\]/g)) shared.get(key).nums.add(num);
     } else if (/^(判定区分|最終評価首位|中央・地方交流|\[\d+\]\s*点数判定)/.test(line)) {
       reasons.push(line);
-    } else if (/^(🕰|⚡|叩2|注目理由|調教相手候補)/.test(line)) {
-      form.push(line);
+    } else if (line.startsWith("調教相手候補")) {
+      training.push([line]);
     } else if (line.startsWith("B以上のカバー度")) {
       const [summary, details] = line.split(/　(.+)/);
       main.push(summary);
@@ -1286,7 +1262,18 @@ function evaluationGroups(lines, picks) {
     }
     reasons.push(label + "　" + [...nums].join("") + " " + why);
   }
-  return {main, reasons, form, same};
+  return {main, reasons, training, same};
+}
+
+// 基準超と今走調教上位の各行で、馬番と時計・順位を一緒に折り返せるようにする。
+function trainingItems(body) {
+  if (!body) return [];
+  const starts = [...body.matchAll(/(?:\[\[R\]\])?\[\d{1,2}\]/g)].map(hit => hit.index);
+  if (!starts.length) return [body];
+  return starts.map((start, i) => body.slice(start, starts[i + 1]).trim()).filter(item => {
+    const rank = item.match(/(\d+)位\/\d+頭/);
+    return !rank || Number(rank[1]) <= 3;
+  });
 }
 
 // 評価一覧を左カラムに常設表示。各馬番に予想印（◎○▲…）ボタンを付ける。
@@ -1307,10 +1294,8 @@ function renderEval() {
   wrap.className = "eval-panel";
 
   const lines = text.split("\n")
-    .map((line) => line.replace(/^【(?:総合評価|評価一覧)】\s*/, ""))
-    .filter(line => !line.startsWith("展開信頼度　"))
-    .map(filterEvalChokyoLine)
-    .filter((line) => line.trim());
+    .map((line) => line.replace(/^【(?:総合評価|評価一覧)】/, "").trim())
+    .filter(line => line && !line.startsWith("展開信頼度　"));
   const tiers = tierCounts(race);
   const noAnchor = !(tiers.S || tiers.A) && !!(tiers.B || tiers.C || tiers.D || tiers.E);
   const picks = noAnchor ? [] : state.raceDetail.axis || [];
@@ -1323,15 +1308,18 @@ function renderEval() {
   if (Object.keys(parsed.umaMap).length) heading.lastChild.append("　馬番で分析へ");
   wrap.appendChild(heading);
   // 評価行だけをランク別に分ける。注記中の馬番は元の行に残す。
-  if (/^(?:[SABCDE](?:\[\d+\])+\s*)+$/.test(lines[0])) {
-    for (const [, grade, nums] of lines.shift().matchAll(/([SABCDE])((?:\[\d+\])+)/g)) {
+  const rankLine = /^(?:[SABCDEFG]|評価なし)\s*\[\d+\]/.test(lines[0]) ? lines.shift() : "";
+  const groups = evaluationGroups(lines, picks);
+  if (/^(?:[SABCDEFG](?:\[\d+\])+\s*)+$/.test(rankLine)) {
+    for (const [, grade, nums] of rankLine.matchAll(/([SABCDEFG])((?:\[\d+\])+)/g)) {
       const row = document.createElement("div");
       row.className = "eval-rank-row";
       row.innerHTML = `<b class="rank-${grade}">${grade}</b><span class="eval-rank-items">${evalLineHtml(nums, noted)}</span>`;
       wrap.appendChild(row);
     }
+  } else if (rankLine) {
+    addLine(wrap, rankLine);
   }
-  const groups = evaluationGroups(lines, picks);
   function addLine(parent, line) {
     const row = document.createElement("div");
     row.className = "eval-line";
@@ -1342,23 +1330,34 @@ function renderEval() {
     row.innerHTML = evalLineHtml(line, noted);
     parent.appendChild(row);
   }
+  if (groups.training.length) {
+    const training = document.createElement("section");
+    training.className = "eval-training";
+    training.innerHTML = "<h2>調教注目馬</h2>";
+    for (const items of groups.training) {
+      const row = document.createElement("div");
+      row.className = "eval-training-row";
+      for (const item of items) addLine(row, item);
+      training.appendChild(row);
+    }
+    wrap.appendChild(training);
+  }
   for (const line of groups.main) addLine(wrap, line);
 
   // 詳細の遅延読み込み・メモ更新で再描画しても、同じレースなら開いたままにする。
   const previous = els.raceSummary.querySelector(".eval-panel");
   wrap.dataset.race = race.race_key || state.currentRaceKey;
-  for (const [id, title] of [["reasons", "判定の内訳"], ["form", "調教・速度・注目馬"]]) {
-    if (!groups[id].length) continue;
+  if (groups.reasons.length) {
     const section = document.createElement("details");
     section.className = "eval-details";
-    section.dataset.section = id;
+    section.dataset.section = "reasons";
     if (previous?.dataset.race === wrap.dataset.race) {
-      section.open = !!previous.querySelector('[data-section="' + id + '"][open]');
+      section.open = !!previous.querySelector('[data-section="reasons"][open]');
     }
     const summary = document.createElement("summary");
-    summary.textContent = title;
+    summary.textContent = "判定の内訳";
     section.appendChild(summary);
-    for (const line of groups[id]) addLine(section, line);
+    for (const line of groups.reasons) addLine(section, line);
     wrap.appendChild(section);
   }
 
@@ -1393,27 +1392,6 @@ function renderEval() {
   }
   els.raceSummary.replaceChildren(wrap);
   bindMarks(wrap);
-}
-
-function filterEvalChokyoLine(line) {
-  const raw = String(line || "").trim();
-  if (!raw) return "";
-  if (/^前回🕰️\s*[:：]/.test(raw)) return "";
-
-  const m = raw.match(/^(🕰️)\s*[:：]\s*(.*)$/);
-  if (!m) return raw;
-  const body = m[2].trim();
-  if (!body || !/\d+位\/\d+頭/.test(body)) return raw;
-
-  const starts = [...body.matchAll(/(?:\[\[R\]\])?\[\d{1,2}\]/g)].map((hit) => hit.index ?? 0);
-  if (!starts.length) return raw;
-
-  const items = starts.map((start, idx) => body.slice(start, starts[idx + 1] ?? body.length).trim()).filter(Boolean);
-  const kept = items.filter((item) => {
-    const rank = item.match(/(\d+)位\/\d+頭/);
-    return !rank || Number(rank[1]) <= 3;
-  });
-  return kept.length ? `${m[1]}： ${kept.join(" ")}` : "";
 }
 
 function evalLineHtml(line, noted) {
