@@ -333,6 +333,8 @@ def apply(history, day, course, dist, horses, order, model, estimates):
     predicted = predict(rows)
     initial = rerank(course,order,horses,model,estimates,predicted)
     selected = refine_leader(order, initial, horses, model, estimates, predicted)
+    import nankan_duel
+    nankan_duel.attach(history, day_id, course, dist, horses, selected, predicted, estimates)
     size = max(map(int,horses))
     for u,row in rows.items():
         horses[u]['sequence_note'] = explain(index,day_id,course,dist,int(u),size,row)

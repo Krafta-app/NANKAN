@@ -7569,6 +7569,8 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
         if place == "川崎":
             import kawasaki_sab
             result = kawasaki_sab.apply(result, horses, rows, names, totals, locks)
+        import duel_grades
+        result = duel_grades.apply(result, horses, rows, names, totals, locks, place)
     return result
 
 
@@ -8008,6 +8010,11 @@ def format_deterministic_evaluation(horses_data: dict, cyokyo_data: dict, scored
         ride_labels = _good_ride_labels(data.get("hist"))
         if ride_labels:
             block += "【好走時】" + "　".join(ride_labels) + "\n"
+        duel = data.get("duel_profile") or {}
+        if duel.get("results"):
+            block += "【逃げた時の着順】" + duel["results"] + "（南関180日内の近6走・新しい順）\n"
+        if duel.get("close"):
+            block += "【展開注意】先頭候補の2頭がともに前へ出やすく、並ぶ展開にも注意。\n"
         block += f"{flags} 「{comment}」\n" if flags else f"「{comment}」\n"
         block += f"【調教】\n{cyokyo_display}\n"
         block += f"🐎レース内容\n{race_content}\n"
@@ -9681,12 +9688,15 @@ import grade_policy
 
 def _corner_columns(runners):
     """近い位置の馬を同じ列に並べ、列内は内側から馬番順に記録する。"""
+    count = runners[0].get("duel_size", 0) if runners else 0
     groups = []
-    for horse in runners:
+    for horse in runners[count:]:
         if (not groups or groups[-1][0].get("solo_column") or len(groups[-1]) >= 3
                 or abs(horse["est_pos"] - groups[-1][0]["est_pos"]) > 1):
             groups.append([])
         groups[-1].append(horse)
+    if count:
+        groups.insert(0, runners[:count])
     return " ".join(",".join(str(h["umaban"]) for h in sorted(group, key=lambda h: int(h["umaban"])))
                     for group in groups)
 
@@ -9701,9 +9711,11 @@ def _formation_figure(pace_text):
     lead = str(ord(leader[1]) - 0x245f) if leader else ""
     second = re.search(r"番手候補は([①-⑳])", pace_text)
     pace_match = re.search(r"ペース予想：([SMH~]+)", pace_text)
+    joint = "◆先頭の形　同列寄り" in pace_text
+    blue = "同列候補" if joint else "番手"
     summary = "ハナ " + leader[1] if leader else ""
     if second:
-        summary += "　番手 " + second[1]
+        summary += "　" + blue + " " + second[1]
     if pace_match:
         summary += "　ペース " + pace_match[1]
     columns = []
@@ -9719,11 +9731,11 @@ def _formation_figure(pace_text):
     missing = "　位置保留 " + "・".join(unknown) if unknown else ""
     figure = (
         '<figure class="corner-formation" style="margin:0 0 12px;padding:12px;background:#f4f7f2;color:#193f32;border:1px solid #cfdbd2;border-radius:10px">'
-        '<figcaption style="font-weight:700">最初のコーナーの想定隊列</figcaption>'
+        '<figcaption style="font-weight:700">序盤の想定隊列</figcaption>'
         f'<div style="font-weight:700;margin-top:6px">{summary}</div>'
         '<div style="font-size:12px;margin:5px 0">← 進行方向　｜　外側</div>'
-        '<div style="overflow-x:auto"><div style="display:flex;gap:5px;align-items:flex-end;min-width:max-content;padding:8px 5px 4px;background:#e2eee0;border-bottom:4px double #709681">'
-        + "".join(columns) + '</div></div><small>内ラチ側　赤はハナ・青は番手'
+        '<div style="overflow-x:auto"><div style="display:flex;gap:clamp(1px,calc(10vw - 27px),5px);align-items:flex-end;min-width:max-content;padding:8px 3px 4px;background:#e2eee0;border-bottom:4px double #709681">'
+        + "".join(columns) + '</div></div><small>内ラチ側　赤はハナ・青は' + blue
         + html_lib.escape(missing) + '</small></figure>'
     )
     return figure, pace_text[:match.start()] + pace_text[match.end():].lstrip("\n")
@@ -9767,7 +9779,12 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
             anchor = _circled_num(previous["umaban"]) + previous["name"]
             near = abs(ep - previous["est_pos"]) <= 1
             outer = int(number) > int(previous["umaban"])
-            if near and outer and stalk:
+            if previous.get("duel_size") == 2:
+                side = "外" if outer else "内"
+                sentence = f"{label}は{anchor}の{side}で並走する候補。"
+            elif previous.get("duel_size") == 1 or previous.get("joint_partner"):
+                sentence = f"{label}は{anchor}の後ろで運ぶ想定。"
+            elif near and outer and stalk:
                 sentence = f"{label}は{anchor}の外から、一歩控えて追走する想定。"
             elif near and stalk and previous.get("solo_column"):
                 sentence = f"{label}は{anchor}を先に行かせ、内の番手を狙う想定。"
@@ -9800,6 +9817,11 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
             facts.append(switch)
         if horse.get("sequence_note"):
             facts.append(horse["sequence_note"])
+        if horse.get("duel_profile"):
+            from nankan_duel import rider_note
+            note = rider_note(horse["duel_profile"])
+            if note:
+                facts.append(note)
         lines.append(sentence + trend_line + "\n[[SMALL]]" + "／".join(facts) + "[[/SMALL]]")
         previous = p
     return lines
@@ -9822,7 +9844,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     for horse in horses_data.values():
         horse.pop("oi_h2h_protected", None)
         horse.pop("oi_front_rank", None)
-        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate","rider_lead_note","sequence_note"):
+        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate","rider_lead_note","sequence_note","duel_profile"):
             horse.pop(key,None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
@@ -10496,6 +10518,21 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
         if lead_note:
             front_notes.insert(1, "\n" + lead_note)
 
+    shape = ""
+    if len(with_corners) >= 2:
+        first, partner = with_corners[:2]
+        profile = horses_data[first["umaban"]].get("duel_profile")
+        if profile:
+            from nankan_duel import shape_line
+            joint = profile["tie"] >= .5
+            first["duel_size"] = 2 if joint else 1
+            partner["joint_partner"] = joint
+            shape = shape_line(profile) + "\n"
+            pair = _circled_num(first["umaban"]) + "・" + _circled_num(partner["umaban"])
+            if joint:
+                shape += f"並走候補は{pair}。推定値はレース全体の同列率。\n"
+            elif profile["close"]:
+                shape += f"ただし{pair}が先頭で並ぶ展開にも注意。\n"
     position_lines = _pace_position_lines(with_corners + [p for p in predictions if not p["has_corner_data"]], horses_data, horse_patterns, field_size_today)
 
     tenkai_text = f"【展開予想】\n"
@@ -10503,7 +10540,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     outlook = next((h['race_outlook'] for h in horses_data.values() if h.get('race_outlook')), '')
     if outlook:
         tenkai_text += outlook + "\n\n"
-    tenkai_text += "◆ハナと番手　" + "".join(front_notes) + "\n\n"
+    tenkai_text += shape + "◆ハナと番手　" + "".join(front_notes) + "\n\n"
     tenkai_text += f"◆隊列図（内から外） {_corner_columns(with_corners)}\n"
     tenkai_text += "◆最初のコーナーまでの位置取り\n" + "\n".join(position_lines) + "\n\n"
 

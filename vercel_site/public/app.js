@@ -1078,6 +1078,11 @@ function renderRiderTendencies(pre, horses) {
       }
       header.after(guide);
       addRiderGuide(guide, rider, add);
+      const help = guide.querySelector("details");
+      if (help && pre.textContent.includes("◆先頭の形")) {
+        add(help, "p", "", "単騎は最初の通過順位が1の馬が1頭、同列は2頭以上。同列の推定はレース全体の目安です。並んでも競り合ったとは限りません。");
+        add(help, "p", "", "同型は南関の近3走に逃げた馬。2頭以上いたとき、そのうち1頭に乗った騎手の単騎・同列・2番手以下の割合を詳細に表示します。対象は過去180日で12走以上です。");
+      }
     }
     const row = document.createElement("div");
     row.className = "rider-row";
