@@ -38,7 +38,7 @@ def sync(action, session=None):
     state = json.loads(local)
     # 公開ブランチには開催IDと完了情報だけを保存する。
     for pid, entry in state.items():
-        if not (pid.isdigit() and len(pid) == 14 and set(entry) <= {"races", "completed_at", "backend"}):
+        if not (pid.isdigit() and len(pid) == 14 and set(entry) <= {"races", "completed_at", "backend", "score_policy"}):
             raise ValueError("完了記録に想定外の項目があります")
     if content == local:
         print("完了記録に変更なし")

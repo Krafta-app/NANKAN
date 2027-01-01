@@ -98,18 +98,22 @@ def run(now=None, check_only=False, force=False, run_now=False, require_cloud=Fa
                          meeting.kai, meeting.nichi, races)
                 if check_only:
                     continue
+                import keiba_bot
                 previous = state.get(meeting.program_id, {})
+                # 翌日の完了記録が旧版なら、通常の更新時間に一度だけ再採点する。
+                # 当日分は版の違いだけで発走済みの予想を上書きしない。
+                same_policy = previous.get("score_policy") == keiba_bot.SCORE_POLICY_VERSION
                 if (not force and previous.get("races") == races
+                        and (same_policy or target <= now.date())
                         and (not require_cloud or previous.get("backend") == "supabase")):
                     log.info("更新済みのためスキップ")
                     continue
-                import keiba_bot
                 import store
                 store.init_db()
                 update_meeting(meeting, target, races, keiba_bot.run_races_iter)
                 state[meeting.program_id] = {
                     "races": races, "completed_at": datetime.now(JST).isoformat(),
-                    "backend": store.BACKEND,
+                    "backend": store.BACKEND, "score_policy": keiba_bot.SCORE_POLICY_VERSION,
                 }
                 cutoff = (target - timedelta(days=7)).strftime("%Y%m%d")
                 state = {k: v for k, v in state.items() if k[:8] >= cutoff}

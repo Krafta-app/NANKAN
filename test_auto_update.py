@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import auto_update as auto
+from keiba_bot import SCORE_POLICY_VERSION
 from nankan_schedule import Meeting, parse_meetings, discover_meetings, discover_races, fetch_html
 from tools import cloud_update_state as cloud_state
 
@@ -109,7 +110,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_run_now_preserves_skip_for_completed_meeting(self):
         with auto.run_lock():
-            auto.write_state({self.meeting.program_id: {"races": [1]}})
+            auto.write_state({self.meeting.program_id: {"races": [1], "score_policy": SCORE_POLICY_VERSION}})
         with patch.object(auto, "discover_meetings", return_value=[self.meeting]), \
              patch.object(auto, "discover_races", return_value=[1]), \
              patch.object(auto, "update_meeting") as update:
@@ -127,12 +128,35 @@ class UpdateTests(unittest.TestCase):
 
     def test_completed_meeting_is_skipped(self):
         with auto.run_lock():
-            auto.write_state({self.meeting.program_id: {"races": [1, 2]}})
+            auto.write_state({self.meeting.program_id: {"races": [1, 2], "score_policy": SCORE_POLICY_VERSION}})
         with patch.object(auto, "discover_meetings", return_value=[self.meeting]), \
              patch.object(auto, "discover_races", return_value=[1, 2]), \
              patch.object(auto, "update_meeting") as update:
             self.assertEqual(auto.run(dt.datetime(2026, 11, 15, 20, tzinfo=auto.JST)), 0)
             update.assert_not_called()
+
+    def test_tomorrow_old_policy_refreshes_once_and_only_after_success(self):
+        pid = self.meeting.program_id
+        store = SimpleNamespace(init_db=lambda: None, BACKEND="supabase")
+        bot = SimpleNamespace(SCORE_POLICY_VERSION="new", run_races_iter=None)
+        with auto.run_lock():
+            auto.write_state({pid: {"races": [1], "backend": "supabase"}})
+        with patch.object(auto, "discover_meetings", return_value=[self.meeting]), \
+             patch.object(auto, "discover_races", return_value=[1]), \
+             patch.dict("sys.modules", {"keiba_bot": bot, "store": store}), \
+             patch.dict("os.environ", KEIBABOOK_LOGIN_ID="test", KEIBABOOK_PASSWORD="test"), \
+             patch.object(auto, "update_meeting", side_effect=[RuntimeError("DB failed"), None, None]) as update:
+            now = dt.datetime(2026, 11, 15, 20, tzinfo=auto.JST)
+            with self.assertLogs("auto_update", level="ERROR"):
+                self.assertEqual(auto.run(now, require_cloud=True), 1)
+            self.assertNotIn("score_policy", auto.read_state()[pid])
+            self.assertEqual(auto.run(now, require_cloud=True), 0)
+            self.assertEqual(auto.read_state()[pid]["score_policy"], "new")
+            self.assertEqual(auto.run(now, require_cloud=True), 0)
+            self.assertEqual(update.call_count, 2)
+            bot.SCORE_POLICY_VERSION = "next"
+            self.assertEqual(auto.run(now, require_cloud=True), 0)
+            self.assertEqual(update.call_count, 3)
 
     def test_lock_prevents_duplicate_execution(self):
         with auto.run_lock() as first:
@@ -142,7 +166,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_failed_save_is_retried_and_success_is_recorded(self):
         store = SimpleNamespace(init_db=lambda: None, BACKEND="sqlite")
-        bot = SimpleNamespace(run_races_iter=lambda *args, **kwargs: iter([]))
+        bot = SimpleNamespace(SCORE_POLICY_VERSION=SCORE_POLICY_VERSION, run_races_iter=lambda *args, **kwargs: iter([]))
         with patch.object(auto, "discover_meetings", return_value=[self.meeting]), \
              patch.object(auto, "discover_races", return_value=[1]), \
              patch.dict("sys.modules", {"keiba_bot": bot, "store": store}), \
@@ -159,11 +183,11 @@ class UpdateTests(unittest.TestCase):
 
     def test_force_refreshes_completed_meeting_outside_evening(self):
         with auto.run_lock():
-            auto.write_state({self.meeting.program_id: {"races": [1]}})
+            auto.write_state({self.meeting.program_id: {"races": [1], "score_policy": SCORE_POLICY_VERSION}})
         with patch.object(auto, "discover_meetings", return_value=[self.meeting]), \
              patch.object(auto, "discover_races", return_value=[1]), \
              patch.dict("sys.modules", {
-                 "keiba_bot": SimpleNamespace(run_races_iter=None),
+                 "keiba_bot": SimpleNamespace(SCORE_POLICY_VERSION=SCORE_POLICY_VERSION, run_races_iter=None),
                  "store": SimpleNamespace(init_db=lambda: None, BACKEND="sqlite"),
              }), patch.object(auto, "update_meeting") as update:
             self.assertEqual(auto.run(dt.datetime(2026, 11, 15, 12, tzinfo=auto.JST), force=True), 0)
@@ -200,6 +224,7 @@ class CloudStateTests(unittest.TestCase):
         self.session.post.assert_not_called()
 
     def test_upload_creates_branch_and_file(self):
+        self.state["20261116201201"]["score_policy"] = SCORE_POLICY_VERSION
         cloud_state.STATE.write_text(json.dumps(self.state))
         self.session.get.return_value = self.response(404)
         cloud_state.sync("upload", self.session)

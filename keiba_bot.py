@@ -2911,7 +2911,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20261231_lead_pair"
+SCORE_POLICY_VERSION = "v20270101_relative_opponents30"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -4088,7 +4088,36 @@ def apply_no_relative_scores(scored_data):
 # 内部の対戦行列・着差・tier をそこへ書き出す(本番は None で完全に無効)。
 _RELATIVE_DEBUG = None
 
-def calculate_relative_scores(horses_data, current_course, current_dist, r_num):
+def _opponent_tiers(horses, tiers, target_date, course, distance):
+    """通常戦のみ、既存の比較可能馬と各段階の頭数を変えずに割り当て直す。"""
+    if (target_date is None or _REL_MULTI_TIER or _is_jra_exchange_race(horses)
+            or not ability_allocation_enabled() or not nar_bridge.enabled()
+            or os.getenv("NANKAN_RELATIVE_OPPONENTS", "1").strip().lower() in ("0", "false", "off")):
+        return tiers, {}
+    day = target_date.date() if hasattr(target_date, "date") else target_date
+    try:
+        from relative_opponents import rerank
+    except ImportError as exc:
+        print(f"[相対] 対戦相手補正を読み込めないため従来評価を使用: {exc}")
+        return tiers, {}
+    updated, info = rerank(horses, tiers, day, course, _dist_to_int(distance))
+    if not info:
+        print(f"[相対] {day} {course} {distance}m 対戦相手補正の材料不足。従来評価を使用")
+        return tiers, {}
+    if (set(updated) != set(tiers) or
+            any((updated[u] is None) != (tier is None) for u, tier in tiers.items()) or
+            sorted(t for t in tiers.values() if t) != sorted(t for t in updated.values() if t)):
+        raise ValueError("対戦相手補正後の相対区分に不整合があります")
+    return updated, info
+
+
+def _opponent_explanation():
+    return ("<div class='relative-opponents' style='margin-bottom:8px;color:#48605a;font-size:0.88em;'>"
+            "対戦相手補正　過去の相手の強さ、着差、コース実績をもとに4段階を再評価。"
+            "各馬の勝敗記号は個別の対戦結果です。</div>")
+
+
+def calculate_relative_scores(horses_data, current_course, current_dist, r_num, *, target_date=None):
     # 相対tier→点数(100点満点の最重量・50点枠)。判定不能(tier=None)は
     # apply_no_relative_scores が騎手Pの出走馬内順位により25〜50点で補完するため、
     # NO_DATA_SCORE は上書き前の中立プレースホルダにすぎない。
@@ -4183,7 +4212,8 @@ def calculate_relative_scores(horses_data, current_course, current_dist, r_num):
     race_url_rank_data = {}
     race_url_pop_data = {}
     race_url_gate_data = {}
-    for past_url in urls_to_scrape:
+    # 同条件・同着差の経由馬が複数いる場合も、プロセス間で採用順を固定する。
+    for past_url in sorted(urls_to_scrape):
         all_horses, scraped_place, scraped_dist, scraped_ranks, scraped_pops, scraped_gates = fetch_race_all_horses(past_url)
         if all_horses:
             race_url_to_data[past_url] = all_horses
@@ -4341,7 +4371,7 @@ def calculate_relative_scores(horses_data, current_course, current_dist, r_num):
                 explore_cost=edge_cost
             )
 
-    for race_url in direct_urls:
+    for race_url in sorted(direct_urls):
         meta = race_url_meta.get(race_url, {})
         r_place = meta.get("place", "")
         r_dist_str = meta.get("dist", "")
@@ -4482,7 +4512,7 @@ def calculate_relative_scores(horses_data, current_course, current_dist, r_num):
         d["diffs"] = [hi["raw_diff"] for hi in d["history"]]
         d["rank_diff"] = sum(d["diffs"]) / len(d["diffs"]) if d["diffs"] else 0
 
-    current_list = list(current_names)
+    current_list = sorted(current_names)
     pair_net = {u: {v: [] for v in current_list} for u in current_list}
 
     for u in current_list:
@@ -5641,6 +5671,7 @@ def calculate_relative_scores(horses_data, current_course, current_dist, r_num):
                 remaining_blocks -= top
                 tier_idx += 1
 
+            has_data = sorted(has_data)
             for h in has_data:
                 b = block_by_horse.get(h)
                 if b is not None and b in level_by_block:
@@ -6075,6 +6106,14 @@ def calculate_relative_scores(horses_data, current_course, current_dist, r_num):
             if sym:
                 internal_verdicts.setdefault(_norm_horse_name(u), {})[_norm_horse_name(v)] = sym
 
+    # 個別の勝敗と同条件の対戦制約は固定し、最終的な相対区分だけを補正する。
+    base_tiers = {u: all_tiers.get(name) for u, name in umaban_to_name.items()}
+    ranked, opponent_info = _opponent_tiers(
+        horses_data, base_tiers, target_date, current_course, cur_dist)
+    if opponent_info:
+        all_tiers = dict(all_tiers)
+        for u, name in umaban_to_name.items():
+            all_tiers[name] = ranked[u]
     relative_scores = {}
     relative_tiers = {}
     # 多層化時はそのレースで実際に使われた最下位レベル(ラベルindex)を基準に
@@ -6103,6 +6142,9 @@ def calculate_relative_scores(horses_data, current_course, current_dist, r_num):
         bridge_consensus_detail, strong_rank_notes, matchup_source, horses_data
     )
 
+    if opponent_info:
+        relative_html = _opponent_explanation() + "\n" + relative_html
+
     if _RELATIVE_DEBUG is not None:
         _RELATIVE_DEBUG.clear()
         def _slim_entries(entries):
@@ -6128,6 +6170,7 @@ def calculate_relative_scores(horses_data, current_course, current_dist, r_num):
             "strong_comparison_locks": list(strong_comparison_locks),
             "strong_rank_notes": dict(strong_rank_notes),
             "tiers_by_name": dict(all_tiers),
+            "opponent_ranks": dict(opponent_info),
             "matchup_tier_promotions": dict(matchup_tier_promotions),
             "umaban_to_name": dict(umaban_to_name),
             "current_list": list(current_list),
@@ -6261,9 +6304,9 @@ def _build_relative_html(G, all_scores, all_tiers, umaban_to_name, name_to_umaba
             if G.has_edge(h_a, h_b): direct_opps.add(opp_n)
         return direct_opps
 
-    for name_a in current_names:
+    for name_a in sorted(current_names):
         direct_opps_a = _get_direct_opponents_set(name_a)
-        for name_b in current_names:
+        for name_b in sorted(current_names):
             if name_a >= name_b: continue
             selected_source = (matchup_source.get(name_a, {}) or {}).get(name_b)
             if selected_source == "direct" or (selected_source is None and name_b in direct_opps_a):
@@ -6833,7 +6876,7 @@ def calculate_horse_scores(
         internal_verdicts = {}
     else:
         relative_scores, relative_tiers, relative_html, same_condition_locks, internal_verdicts = calculate_relative_scores(
-            horses_data, current_course, current_dist, r_num
+            horses_data, current_course, current_dist, r_num, target_date=speed_as_of
         )
 
     # 競馬場・距離・開催日馬場差を補正した独立の共通実戦速度指数。
