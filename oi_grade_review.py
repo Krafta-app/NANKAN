@@ -11,7 +11,6 @@ def review(grades, horses, scores, names, totals, *, screening='narrow', speed_r
         return dict(grades)
     result = dict(grades)
     net = {u: totals[u] - workout(scores[u]) for u in active}
-    top = max(net.values())
     changed = False
     for u in active:
         name, sc = names[u], scores[u]
@@ -20,18 +19,18 @@ def review(grades, horses, scores, names, totals, *, screening='narrow', speed_r
         reason = ''
         if grade == 'A' and screening:
             if screening == 'work':
-                if workout(sc) > 0 and 4 * workout(sc) >= totals[u] and net[u] < top and not 1 <= speed <= 2:
-                    reason = '調教が総合点の25%以上、調教を除くと首位外で速度上位の裏付けなし'
+                if workout(sc) > 0 and 4 * workout(sc) >= totals[u] and net[u] < 50 and not 1 <= speed <= 2:
+                    reason = '調教が総合点の25%以上、調教を除くと50点未満で速度上位の裏付けなし'
             elif screening == 'narrow':
-                if speed != 1 and not (1 <= speed <= 5 and net[u] == top):
+                if speed != 1 and not (1 <= speed <= 5 and net[u] >= 50):
                     reason = ('速度順位を確認できないためAを見送り' if speed == 0 else
-                              f'速度{speed}位、調教を除くと首位から{top - net[u]}点差でAを見送り')
+                              f'速度{speed}位、調教を除くと{net[u]}点でAを見送り')
             elif screening in ('strict', 'moderate'):
                 margin = 0 if screening == 'strict' else 5
                 if speed > 5:
                     reason = f'速度{speed}位でAを見送り'
-                elif not 1 <= speed <= 2 and top - net[u] > margin:
-                    reason = f'調教を除くと首位から{top - net[u]}点差、速度2位以内の裏付けなし'
+                elif not 1 <= speed <= 2 and net[u] < 50 - margin:
+                    reason = f'調教を除くと{net[u]}点、速度2位以内の裏付けなし'
             else:
                 raise ValueError(screening)
         elif grade == 'C' and speed_review and speed == 1:
@@ -53,7 +52,6 @@ def review_positions(grades, before_losses, horses, scores, names, totals):
     active = [u for u,h in horses.items() if not h.get('scratched') and names[u] in grades]
     if len(active) < 2:
         return grades
-    best = max(totals[u] for u in active)
     result = dict(grades)
     for u in active:
         name, sc = names[u], scores[u]
@@ -64,9 +62,9 @@ def review_positions(grades, before_losses, horses, scores, names, totals):
         speed = int(sc.get('common_speed_rank') or 0)
         p = int(sc['jockey_p_base']) if sc.get('jockey_p_base') not in (None, '') else None
         points = totals[u]
-        if old == 'A' and best - points >= 5 and (rank > 3 or (p is not None and p <= 6)):
+        if old == 'A' and points <= 65 and (rank > 3 or (p is not None and p <= 6)):
             new = 'B'
-            reason = f'首位と{best-points}点差、' + (f'想定{rank}番手' if rank>3 else f'騎手P{p}')
+            reason = f'総合65点以下、' + (f'想定{rank}番手' if rank>3 else f'騎手P{p}')
         elif {'直接対決','前走騎手が他馬に騎乗'}.intersection(sc.get('grade_reasons') or ()):
             continue
         elif old == 'C' and 1 <= rank <= 3 and 1 <= speed <= 3:
@@ -82,5 +80,5 @@ def review_positions(grades, before_losses, horses, scores, names, totals):
         sc.setdefault('grade_reasons', []).append(reason)
     if any(grades[names[u]]=='A' for u in active) and not any(result[names[u]] in ('S','A') for u in active):
         for u in active:
-            scores[u]['no_anchor'] = '首位との点差と先行見込み・騎手評価からAを見送り'
+            scores[u]['no_anchor'] = '総合点と先行見込み・騎手評価からAを見送り'
     return result

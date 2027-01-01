@@ -27,21 +27,35 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.g['馬1'],'C')
         self.assertEqual([actual[k] for k in self.names.values()][5:],list('DDE'))
 
-    def test_joint_top_and_speed_limit(self):
+    def test_workout_excluded_points_and_speed_limit(self):
+        self.s['4']['score_ability']=49
+        self.assertEqual(self.run_review()['馬4'],'B')
         self.s['4']['score_ability']=50
         self.s['5']['common_speed_rank']=1
         self.assertEqual(self.run_review()['馬4'],'A')
         self.assertEqual(self.run_review()['馬5'],'A')
+        self.s['4']['common_speed_rank']=5
+        self.assertEqual(self.run_review()['馬4'],'A')
         for speed in (6,None):
             self.s['4']['common_speed_rank']=speed
             self.assertEqual(self.run_review()['馬4'],'B')
 
     def test_locks_and_scratches(self):
         self.h['3']['scratched']=True
+        self.s['3']['common_speed_rank']=1
         self.s['1']['grade_reasons']=['直接対決']
         actual=self.run_review()
         self.assertEqual(actual['馬1'],'C')
-        self.assertEqual(actual['馬4'],'A')
+        self.assertEqual(actual['馬4'],'B')
+        self.assertEqual(actual['馬3'], 'C')
+        self.assertNotIn('boundary_note', self.s['3'])
+        self.s['3']['score_ability']=85
+        self.h['3']['scratched']=False
+        active=self.run_review()
+        self.assertEqual(active['馬3'], 'B')
+        self.assertEqual(active['馬4'], 'B')
+        self.s['4']['score_ability']=50
+        self.assertEqual(self.run_review()['馬4'], 'A')
 
     def test_local_switch_and_scope(self):
         def run(place='大井',title='一般',flag=None):

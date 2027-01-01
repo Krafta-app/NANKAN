@@ -9,14 +9,18 @@ import nar_history as nh
 class SelectionTest(unittest.TestCase):
     def test_protection(self):
         for g in 'SE':
-            self.assertEqual(nt.decision(g,g,20,65,6,1,2,.3,False)[0],g)
+            self.assertEqual(nt.decision(g,g,20,6,1,2,.3,False)[0],g)
         for lock in [True,False]:
-            self.assertEqual(nt.decision('C','D',40,65,1,2,1,.35,lock)[0],'C')
-        self.assertEqual(nt.decision('D','D',32,65,1,2,1,.36,True)[0],'D')
-        self.assertEqual(nt.decision('D','D',20,65,6,5,0,.16,False)[0],'C')
-        self.assertEqual(nt.decision('D','D',20,65,6,5,0,.1599,False)[0],'D')
-        self.assertEqual(nt.decision('A','A',50,55,2,1,1,.65,False)[0],'B')
-        self.assertEqual(nt.decision('A','A',50,55,1,1,1,.65,False)[0],'A')
+            self.assertEqual(nt.decision('C','D',40,1,2,1,.35,lock)[0],'C')
+        self.assertEqual(nt.decision('D','D',32,1,2,1,.36,True)[0],'D')
+        self.assertEqual(nt.decision('D','D',20,6,5,0,.16,False)[0],'C')
+        self.assertEqual(nt.decision('D','D',20,6,5,0,.1599,False)[0],'D')
+        self.assertEqual(nt.decision('A','A',64,2,1,1,.65,False)[0],'B')
+        self.assertEqual(nt.decision('A','A',64,1,1,1,.65,False)[0],'A')
+
+        self.assertEqual(nt.decision('A','A',65,2,1,1,.65,False)[0],'A')
+        self.assertEqual(nt.decision('C','C',35,2,3,1,.3,False)[0],'B')
+        self.assertEqual(nt.decision('C','C',34,2,3,1,.3,False)[0],'C')
 
     def test_pre_race_only_and_missing_history(self):
         today=date(2026,12,30)

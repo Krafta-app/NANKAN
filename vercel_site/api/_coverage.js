@@ -29,7 +29,7 @@ function withCoverage(text, details) {
   const raw = 100 * high.length / (high.length + low.length) + Math.max(-10, Math.min(20, gap)) / 2 - 5 * riders;
   const score = high.length < 3 ? 0 : Math.max(0, Math.min(100, Math.round(raw)));
   const level = score >= 55 ? "高" : score >= 35 ? "中" : "低";
-  lines.splice(lines[1]?.startsWith("最高点") ? 2 : 1, 0,
+  lines.splice(lines[1]?.startsWith("S〜B評価") ? 2 : 1, 0,
     `上位評価の信頼度 ${level}（${score}点）　B以上${high.length}/${high.length + low.length}頭`);
   return lines.join("\n");
 }

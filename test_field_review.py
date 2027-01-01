@@ -16,11 +16,10 @@ class FieldReviewTest(unittest.TestCase):
                        for u, p in zip(self.horses, (15, 10, 5, 0))}
 
     def apply(self):
-        field_review.apply(self.horses, self.scores, kb._deterministic_total)
-        return field_review.shortlist(self.horses, self.scores, kb._deterministic_total, "浦和")
+        field_review.apply(self.horses, self.scores)
 
     def test_caps_and_rebuild(self):
-        self.assertEqual(self.apply(), ["1", "2", "3"])
+        self.apply()
         self.assertEqual([s["score_field"] for s in self.scores.values()], [5, 2, -2, -5])
         before = deepcopy(self.scores)
         self.apply()
@@ -30,39 +29,32 @@ class FieldReviewTest(unittest.TestCase):
         self.assertEqual(kb._deterministic_total(self.scores["4"]), 48)
         self.assertEqual(self.scores["4"]["score_field"], -5)
 
-    def test_separate_partner_ranking_and_missing_estimate(self):
+    def test_uses_rider_only(self):
+        self.scores["1"]["partner_points"] = 80
         self.horses["4"]["review_d"][3] = .95
         self.horses["3"]["tactic_place"] = None
-        self.horses["3"]["review_d"][3] = 0
-        self.assertEqual(self.apply(), ["1", "4", "3"])
-        for course in ("川崎", "大井"):
-            self.assertEqual(field_review.shortlist(self.horses, self.scores, kb._deterministic_total, course),
-                             ["1", "2", "3"])
-        self.assertEqual(self.scores["3"]["partner_points"], 45)
-        self.assertEqual(self.scores["4"]["partner_points"], 53)
-        self.assertEqual(kb._deterministic_total(self.scores["4"]), 40)
-        # 今回の人気・着順は読み込まない。予測値不足時は総合点順。
         self.horses["1"].update(pop=14, rank=11)
-        self.assertEqual(self.apply(), ["1", "4", "3"])
-        self.horses["2"].pop("review_d")
-        self.assertEqual(self.apply(), ["1", "2", "3"])
+        field_review.apply(self.horses, self.scores, lambda sc: self.fail("馬の総合点を参照"))
+        self.assertTrue(all("partner_points" not in sc for sc in self.scores.values()))
+        self.assertEqual([sc["score_field"] for sc in self.scores.values()], [5, 2, -2, -5])
 
     def test_scratch_and_ties(self):
         self.horses["1"]["scratched"] = True
-        self.assertEqual(self.apply(), ["2", "3", "4"])
+        self.apply()
         self.assertEqual(self.scores["2"]["field_jockey_mean"], 5)
         self.assertNotIn("score_field", self.scores["1"])
         for sc in self.scores.values():
             sc["jockey_p_base"] = 2
         self.horses = dict(reversed(list(self.horses.items())))
-        self.assertEqual(self.apply(), ["2", "3", "4"])
+        self.apply()
+        self.assertTrue(all(self.scores[u]["score_field"] == 0 for u in ("2", "3", "4")))
 
     def test_exclusions_clear_old_values(self):
         for key, value in (("is_newcomer", True), ("exchange_form", {}), ("jockey_p_enabled", False),
                            ("jockey_p_base", None)):
             self.apply()
             self.scores["1"][key] = value
-            self.assertFalse(self.apply())
+            self.apply()
             self.assertNotIn("score_field", self.scores["2"])
             self.setUp()
 
@@ -72,8 +64,8 @@ class FieldReviewTest(unittest.TestCase):
         self.assertIn("⑨補正+5（騎手基礎P15／平均7.5）", text)
         self.assertIn("⑨補正-5", text)
         self.assertEqual(grades, kb._grades_from_ai_detail_totals(text))
-        listing = kb.build_evaluation_list(grades, self.horses, self.scores)
-        self.assertIn("3着内候補　[1][2][3]（総合点順）", listing)
-        listing = kb.build_evaluation_list(grades, self.horses, self.scores, "船橋")
-        self.assertIn("3着内候補　最高点[1] ＋ 相手[2][3]", listing)
+        for course in ("川崎", "大井", "浦和", "船橋"):
+            listing = kb.build_evaluation_list(grades, self.horses, self.scores, course)
+            self.assertIn("S〜B評価　計", listing)
+            self.assertNotRegex(listing, "最高点|3着内候補|総合点順")
         self.assertEqual(text, kb.format_deterministic_evaluation(self.horses, {}, self.scores, {})[0])

@@ -1,4 +1,4 @@
-const { withOiReview } = require("./_oiReview");
+const { axisPicks, rankPage } = require("./_grades");
 const { resultIndex } = require("./_results");
 const { withCoverage } = require("./_coverage");
 const {
@@ -12,8 +12,6 @@ const {
   sendJson,
   supabaseFetch,
 } = require("./_supabase");
-
-const { withScoreLeader, axisPicks } = require("./_scoreLeader");
 
 module.exports = async function handler(req, res) {
   if (handleOptions(req, res)) return;
@@ -52,9 +50,7 @@ module.exports = async function handler(req, res) {
       }),
     ]);
 
-    race.eval_list_text = withScoreLeader(race.eval_list_text, pageRows?.[0]?.data_text);
     race.eval_list_text = withCoverage(race.eval_list_text, pageRows?.[0]?.data_text);
-    race.eval_list_text = withOiReview(race, pageRows?.[0]?.data_text);
     const results = resultRows || [];
     race.has_result = results.length > 0;
     const horses = buildHorses(race, results);
@@ -85,10 +81,7 @@ module.exports = async function handler(req, res) {
       ok: true,
       race,
       axis: axisPicks(race.grades, pageRows?.[0]?.data_text),
-      page: {
-        data_html: pageRows?.[0]?.data_html || "",
-        data_text: includePage ? pageRows?.[0]?.data_text || "" : "",
-      },
+      page: rankPage(includePage ? pageRows?.[0] : null, race.eval_list_text),
       pageLoaded: includePage,
       horses,
       results,

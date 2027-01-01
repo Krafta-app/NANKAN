@@ -30,7 +30,8 @@ class ReviewTests(unittest.TestCase):
                   review_d=(1200,[],0,.22)) for k in 'SABCDE'}
         g={k:k for k in h}
         scores={k:dict(boundary_note='同距離で2連敗') for k in g}
-        new=nt.review(g,g,h,scores,g,{k:35 for k in g})
+        totals = dict(S=70, A=65, B=52, C=35, D=28, E=12)
+        new=nt.review(g,g,h,scores,g,totals)
         self.assertEqual(new,dict(g,D='C'))
         self.assertTrue(scores['D']['boundary_note'].startswith('D→C'))
 

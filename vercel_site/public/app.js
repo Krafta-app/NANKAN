@@ -315,7 +315,7 @@ async function loadRace(raceKey) {
         raceConfidence(listed) && !raceConfidence(detail)) {
       const line = listed.eval_list_text.split("\n").find(line => line.startsWith("上位評価の信頼度"));
       const lines = (detail.eval_list_text || "").split("\n");
-      lines.splice(lines[1]?.startsWith("最高点") ? 2 : 1, 0, line);
+      lines.splice(lines[1]?.startsWith("S〜B評価") ? 2 : 1, 0, line);
       detail.eval_list_text = lines.join("\n");
     }
     state.parsed = parsePrediction(state.raceDetail);
@@ -435,7 +435,7 @@ function parsePrediction(detail) {
 
   const result = {
     evalText: evaluationWithCautions(race),
-    evalGradeByUma: evalGradesByUma(race.eval_list_text || ""),
+    evalGradeByUma: evalGradesByUma((race.eval_list_text || "").split("\n")[0]),
     paceEl: null, speedEl: null, indexEl: null, aiEl: null, matchEl: null,
     umaMap: {},          // umaban -> { name, uma_id, noteText }
     notedUmaban: new Set(),
@@ -576,9 +576,11 @@ function buildRaceRow(race, { showPlace }) {
   const conf = raceConfidence(race);
   const outlook = paceConfidence(race);
   const confBadge = conf
-    ? `<span class="rb-conf ${conf.cls}" title="B以上で3着以内を占める目安。最高点馬の勝率とは別です">${conf.level} ${conf.score}点</span>`
+    ? `<span class="rb-conf ${conf.cls}" title="S・A・B評価の馬で3着以内を占める目安">${conf.level} ${conf.score}点</span>`
     : "";
   const counts = tierCounts(race);
+  const tiers = ["S", "A", "B"].map(g => g + (counts[g] || 0)).join("・");
+  const tierBadge = Object.keys(counts).length ? `<span class="rl-grades">${tiers}</span>` : "";
   let axis = "";
   const warnings = raceCautions(race);
   const noAnchor = !(counts.S || counts.A) && !!(counts.B || counts.C || counts.D || counts.E);
@@ -603,7 +605,7 @@ function buildRaceRow(race, { showPlace }) {
   const resultTxt = race.has_result ? '<span class="rl-done">結果</span>' : "";
 
   button.title = `${race.place_name}${race.race_num}R　${race.post_time || "時刻未定"}　${meta.name}`;
-  button.setAttribute("aria-label", [button.title, distTxt, headTxt, outlook?.line, conf && `B以上カバー ${conf.level} ${conf.score}点`, ...warnings].filter(Boolean).join(" "));
+  button.setAttribute("aria-label", [button.title, distTxt, headTxt, tierBadge && tiers, outlook?.line, conf && `B以上カバー ${conf.level} ${conf.score}点`, ...warnings].filter(Boolean).join(" "));
   button.innerHTML = `
     ${showPlace ? `<span class="rl-num">${numLabel}</span>` : ""}
     <span class="rl-time">${escapeHtml(race.post_time || "未定")}${memo ? '<i class="memo-dot" title="メモ有り"></i>' : ""}</span>
@@ -612,7 +614,7 @@ function buildRaceRow(race, { showPlace }) {
       <span class="rl-line2">
         <span class="rl-dist">${escapeHtml(distTxt)}</span>
         ${headTxt ? `<span class="rl-head">${escapeHtml(headTxt)}</span>` : ""}
-        ${resultTxt}${axis}${neraiBadge}
+        ${tierBadge}${resultTxt}${axis}${neraiBadge}
         ${outlook ? `<span class="rl-outlook">${paceSummary(outlook)}</span>` : ""}
       </span>
     </span>
@@ -774,24 +776,12 @@ function tierCounts(race) {
 // 保存済みの予想も発走前の評価欄だけで判定。race_confidence.race_cautions と共通。
 function raceCautions(race) {
   if (!["浦和", "大井"].includes(race.place_name)) return [];
-  const text = race.eval_list_text || "";
-  const stored = text.match(/^予想判断　(.+)$/m);
-  if (stored) return stored[1].split("／");
   const conf = raceConfidence(race);
-  const leader = text.match(/^最高点 \[(\d+)\].*（次点と(\d+)点差）/m);
-  const tied = /^最高点（同点）/m.test(text);
-  if (!conf || (!leader && !tied)) return [];
-  const grades = evalGradesByUma(text.split("\n")[0]);
-  const gap = tied ? 0 : Number(leader[2]);
+  if (!conf) return [];
   const notes = [];
-  if (gap > 0 && ["B","C","D","E"].includes(grades[leader[1]])) {
-    notes.push("軸再考（最高点馬がB以下）");
-  } else if (gap <= 4) {
-    notes.push(`1着固定注意（${gap ? `次点と${gap}点差` : "首位同点"}）`);
-  } else if (conf.level === "高") {
-    notes.push("1着固定注意（B以上の層が厚い）");
-  }
-  if (Object.keys(grades).length >= 12 && conf.level === "低") {
+  if (conf.level === "高") notes.push("1着固定注意（B以上の層が厚い）");
+  const size = Object.values(tierCounts(race)).reduce((sum,n) => sum+n, 0);
+  if (size >= 12 && conf.level === "低") {
     const label = race.place_name === "大井" ? "三連複見送り候補" : "相手難";
     notes.push(`${label}（12頭以上・B以上のカバー度低）`);
   }
@@ -799,13 +789,15 @@ function raceCautions(race) {
 }
 
 function evaluationWithCautions(race) {
-  const lines = (race.eval_list_text || "").split("\n");
+  // 古い一覧キャッシュにもランクだけの判定を適用する。
+  const lines = (race.eval_list_text || "").split(/\r?\n/).filter(line =>
+    !/^(?:予想判断|最高点|3着内候補|最終評価首位|D評価再確認|\[\d+\] S試行枠)/.test(line) &&
+    !(/^(?:\[\d+\] 点数判定|[SABCDE]判定根拠)/.test(line) && /最高点|次点|首位|点差/.test(line))
+  ).map(line => line.startsWith("軸候補なし") ? "軸候補なし　S・A評価なし" : line);
   const i = lines.findIndex(line => line.startsWith("上位評価の信頼度"));
   if (i >= 0) {
     const notes = raceCautions(race);
-    if (notes.length && !lines.some(line => line.startsWith("予想判断　"))) {
-      lines.splice(i + 1, 0, "予想判断　" + notes.join("／"));
-    }
+    if (notes.length) lines.splice(i + 1, 0, "予想判断　" + notes.join("／"));
     lines[i] = lines[i].replace("上位評価の信頼度", "B以上のカバー度");
   }
   return lines.join("\n");
@@ -1192,18 +1184,10 @@ function tierClass(tier) {
 function evaluationGroups(lines, picks) {
   const main = [], reasons = [], training = [];
   const shared = new Map();
-  const leader = lines.find(line => line.startsWith("最高点 "));
-  const same = picks.length === 1 && !!leader?.startsWith("最高点 [" + picks[0].n + "]");
   const noAnchor = lines.some(line => line.startsWith("軸候補なし"));
   const cautions = new Set();
-  const delta = pick => pick.adjustment > 0 ? "◎＋3" : pick.adjustment < 0 ? "△−3" : "";
-  if (picks.length) {
-    const label = picks.length > 1 ? "軸馬候補（同点）" : "軸馬";
-    const summary = picks.map(p => {
-      const extra = !same && delta(p) ? "（" + delta(p) + "）" : "";
-      return "[" + p.n + "]" + p.name + " " + p.axisScore + "点" + extra;
-    });
-    main.push(label + " " + summary.join(" ／ "));
+  if (!noAnchor && picks.length && picks.every(p => p.grade === "S" || p.grade === "A")) {
+    main.push("軸候補　" + picks.map(p => "[" + p.n + "]" + p.name).join(" ／ "));
   }
   for (const line of new Set(lines)) {
     // 保存済みの速度上位と、速度指数を根拠にした注目理由は総合評価に出さない。
@@ -1221,7 +1205,7 @@ function evaluationGroups(lines, picks) {
       const key = label + " " + why;
       if (!shared.has(key)) shared.set(key, {label, why, nums: new Set()});
       for (const num of nums.match(/\[\d+\]/g)) shared.get(key).nums.add(num);
-    } else if (/^(判定区分|最終評価首位|中央・地方交流|\[\d+\]\s*点数判定)/.test(line)) {
+    } else if (/^(判定区分|中央・地方交流|\[\d+\]\s*点数判定)/.test(line)) {
       reasons.push(line);
     } else if (line.startsWith("調教相手候補")) {
       training.push([line]);
@@ -1232,15 +1216,11 @@ function evaluationGroups(lines, picks) {
     } else if (/^予想判断\s/.test(line)) {
       const notes = line.replace(/^予想判断\s+/, "").replace(/（[^）]*）/g, "");
       for (const note of notes.split("／")) {
-        if (note && !(noAnchor && note === "軸再考")) cautions.add(note);
+        if (note) cautions.add(note);
       }
-      if (notes.includes("軸再考") || line.includes("（")) reasons.push(line);
+      if (line.includes("（")) reasons.push(line);
     } else if (line.startsWith("軸候補なし")) {
       if (line !== "軸候補なし") reasons.push(line);
-    } else if (line === leader && same) {
-      // 軸と最高点が一致する場合、馬名と印ボタンを重ねない。
-      const extra = delta(picks[0]) ? "　軸補正 " + delta(picks[0]) : "";
-      main.splice(1, 0, line.replace(/^最高点 \[\d+\].*? (?=-?\d+点)/, "最高点 ") + extra);
     } else {
       main.push(line);
     }
@@ -1258,7 +1238,7 @@ function evaluationGroups(lines, picks) {
     }
     reasons.push(label + "　" + [...nums].join("") + " " + why);
   }
-  return {main, reasons, training, same};
+  return {main, reasons, training};
 }
 
 // 基準超と今走調教上位の各行で、馬番と時計・順位を一緒に折り返せるようにする。
@@ -1305,11 +1285,19 @@ function renderEval() {
   wrap.appendChild(heading);
   // 評価行だけをランク別に分ける。注記中の馬番は元の行に残す。
   const rankLine = /^(?:[SABCDEFG]|評価なし)\s*\[\d+\]/.test(lines[0]) ? lines.shift() : "";
-  const groups = evaluationGroups(lines, picks);
+  const groups = evaluationGroups(lines.filter(line => !line.startsWith("S〜B評価")), picks);
+  if (Object.keys(tiers).length) {
+    const {S=0,A=0,B=0} = tiers;
+    const summary = document.createElement("div");
+    summary.className = "eval-grades";
+    summary.textContent = `S〜B評価　計${S+A+B}頭（S${S}・A${A}・B${B}）`;
+    wrap.appendChild(summary);
+  }
   if (/^(?:[SABCDEFG](?:\[\d+\])+\s*)+$/.test(rankLine)) {
     for (const [, grade, nums] of rankLine.matchAll(/([SABCDEFG])((?:\[\d+\])+)/g)) {
       const row = document.createElement("div");
       row.className = "eval-rank-row";
+      if ("SAB".includes(grade)) row.classList.add("is-upper");
       row.innerHTML = `<b class="rank-${grade}">${grade}</b><span class="eval-rank-items">${evalLineHtml(nums, noted)}</span>`;
       wrap.appendChild(row);
     }
@@ -1319,13 +1307,12 @@ function renderEval() {
   function addLine(parent, line) {
     const row = document.createElement("div");
     row.className = "eval-line";
-    if (line.startsWith("最高点")) row.classList.add(groups.same ? "axis-score" : "score-leader");
     if (/^(予想判断\s|軸候補なし)/.test(line)) row.classList.add("rl-caution");
-    if (line.startsWith("軸馬")) row.classList.add("axis-pick");
-    if (line.startsWith("D評価再確認")) row.classList.add("oi-review");
+    if (line.startsWith("軸候補　")) row.classList.add("axis-pick");
     row.innerHTML = evalLineHtml(line, noted);
     parent.appendChild(row);
   }
+  for (const line of groups.main.filter(l => l.startsWith("軸候補　"))) addLine(wrap, line);
   if (groups.training.length) {
     const training = document.createElement("section");
     training.className = "eval-training";
@@ -1338,7 +1325,7 @@ function renderEval() {
     }
     wrap.appendChild(training);
   }
-  for (const line of groups.main) addLine(wrap, line);
+  for (const line of groups.main.filter(l => !l.startsWith("軸候補　"))) addLine(wrap, line);
 
   // 詳細の遅延読み込み・メモ更新で再描画しても、同じレースなら開いたままにする。
   const previous = els.raceSummary.querySelector(".eval-panel");

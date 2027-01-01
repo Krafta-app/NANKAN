@@ -14,20 +14,19 @@ const saved = {
 };
 const change = (from, to) => ({...saved, eval_list_text: saved.eval_list_text.replace(from, to)});
 const notes = raceCautions(saved);
-assert.equal(notes.length, 2);
-assert.match(notes[0], /1着固定注意/);
-assert.match(notes[1], /三連複見送り候補/);
-assert.match(raceCautions({...saved, place_name: "浦和"})[1], /^相手難/);
-assert.equal(raceCautions({...saved, place_name: "船橋"}).length, 0);
-assert.equal(raceCautions(change("[12]", "")).length, 1);
-assert.match(raceCautions(change("最高点 [1]", "最高点 [2]"))[0], /軸再考/);
-assert.match(raceCautions(change(/^最高点.*$/m, "最高点（同点） [1][2] 64点"))[0], /首位同点/);
-assert.equal(raceCautions(change("4点差", "5点差")).length, 1);
-assert.equal(raceCautions(change(/^最高点.*$/m, "")).length, 0);
+assert.equal(notes.length, 1);
+assert.match(notes[0], /三連複見送り候補/);
+assert.match(raceCautions({...saved, place_name: "浦和"})[0], /^相手難/);
+assert.equal(raceCautions({...saved, place_name: "川崎"}).length, 0);
+assert.equal(raceCautions(change("[12]", "")).length, 0);
+for (const replacement of ["最高点 [2]別馬 68点（次点と9点差）","最高点（同点） [1][2] 64点",""]) {
+  const r = change(/^最高点.*$/m, replacement);
+  assert.deepEqual([...raceCautions(r)], [...notes]);
+  assert.doesNotMatch(evaluationWithCautions(r), /最高点|次点|首位|点差/);
+}
 const high = change("低（0点）", "高（60点）");
-high.eval_list_text = high.eval_list_text.replace("4点差", "7点差");
 assert.match(raceCautions(high)[0], /B以上の層が厚い/);
-const generated = {...saved, eval_list_text: saved.eval_list_text + "\n予想判断　" + notes.join("／")};
+const generated = {...saved, eval_list_text: saved.eval_list_text + "\n予想判断　軸再考（最高点馬がB以下）／" + notes.join("／")};
 assert.equal(evaluationWithCautions(generated), evaluationWithCautions(saved));
 assert.equal(evaluationWithCautions(saved).split("予想判断").length, 2);
 assert.match(evaluationWithCautions(saved), /B以上のカバー度 低/);

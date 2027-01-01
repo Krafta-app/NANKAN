@@ -28,6 +28,7 @@ from race_condition import apply_condition
 from race_confidence import coverage, race_cautions
 import exchange_race
 import field_review
+import kawasaki_grades
 
 try:
     # NAR公式の月次レースCSVから作る実績データベース。
@@ -2953,7 +2954,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20270102_field_rider_shortlist"
+SCORE_POLICY_VERSION = "v20270102_kawasaki_sab"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -7254,6 +7255,7 @@ def calculate_horse_scores(
             "e_recent_starts": _e_recent_starts(e_history, horse_data.get("name", ""), e_day),
             "jockey_p_enabled": not is_jra_exchange,
             "is_newcomer": is_newcomer,
+            "race_distance": _dist_to_int(current_dist),
             "tataki_second": bool(tataki_second),
             "tataki_second_detail": tataki_second.get("detail", "") if tataki_second else "",
             "jockey_current": current_jockey,
@@ -7296,56 +7298,20 @@ def calculate_horse_scores(
     return scored_data, relative_html, same_condition_locks, internal_verdicts
 
 
-S_MIN_POINTS = 70
-S_MIN_GAP = 15
-S_AUTOMATIC_POINTS = 90
-
-
 def _rank_from_totals(totals):
-    if not totals:
-        return {}
+    """素点は各馬独立。S・Aが複数のレースも、該当なしのレースも許容する。"""
+    def band(points):
+        if points >= 70:
+            return "S"
+        if points >= 60:
+            return "A"
+        if points >= 50:
+            return "B"
+        if points >= 30:
+            return "C"
+        return "D" if points >= 16 else "E"
 
-    sorted_scores = sorted([t for _, t in totals], reverse=True)
-    max_score = sorted_scores[0]
-    second_score = sorted_scores[1] if len(sorted_scores) >= 2 else max_score
-    s_condition = max_score >= S_MIN_POINTS and max_score - second_score >= S_MIN_GAP
-
-    def _band_a(diff):
-        # 高得点シナリオ(a): D/E のみ +5 拡張
-        # 2026/09/17 9月大井/川崎93Rの検証で A帯を diff<=9 に絞ると
-        # A複勝率40%→51%・複勝回収率69%→81%(B/C/Dも単調)。B/C も10点刻みへ。
-        if diff <= 9:    return "A"
-        elif diff <= 19: return "B"
-        elif diff <= 29: return "C"
-        elif diff <= 54: return "D"
-        return "E"
-
-    def _band_b(diff):
-        # 抜けたトップシナリオ(b): 全バンドを +5 シフト
-        if diff <= 14:   return "A"
-        elif diff <= 24: return "B"
-        elif diff <= 34: return "C"
-        elif diff <= 54: return "D"
-        return "E"
-
-    def _band_default(diff):
-        # S 無しシナリオ
-        if diff <= 9:    return "A"
-        elif diff <= 19: return "B"
-        elif diff <= 29: return "C"
-        elif diff <= 49: return "D"
-        return "E"
-
-    ranks = {}
-    for umaban, total in totals:
-        diff = max_score - total
-        if max_score >= S_AUTOMATIC_POINTS:
-            ranks[umaban] = "S" if total >= S_AUTOMATIC_POINTS else _band_a(diff)
-        elif s_condition:
-            ranks[umaban] = "S" if total == max_score else _band_b(diff)
-        else:
-            ranks[umaban] = _band_default(diff)
-    return ranks
+    return {name: band(points) for name, points in (totals or ())}
 
 
 def apply_score_floor_to_grades(grades, horses_data, scored_data):
@@ -7470,33 +7436,8 @@ def _grades_from_ai_detail_totals(ai_text):
     return dict(_rank_from_totals(totals))
 
 
-def ensure_top_grade_presence(grades):
-    """最終評価に S/A が1頭も残らなかった場合の補正。
-
-    素点バンドは最高点馬を必ず S/A にするが、降格パス(内部ロック・対戦表・騎手)が
-    上位帯の馬を全て降格させると本命不在の評価一覧になる。その場合は降格後の
-    序列で最上位の帯にいる馬を A へ引き上げ、「全レースに必ず S か A がいる」
-    表示仕様を保証する。帯単位の引き上げなので「負けた馬を勝った馬より
-    上にしない」関係は帯内では維持される。
-    """
-    if not grades:
-        return grades
-    rank_val = {"S": 7, "A": 6, "B": 5, "C": 4, "D": 3, "E": 2}
-    vals = {k: rank_val[v] for k, v in grades.items() if v in rank_val}
-    if not vals:
-        return grades
-    best = max(vals.values())
-    if best >= 6:
-        return grades
-    new_grades = dict(grades)
-    for k, v in vals.items():
-        if v == best:
-            new_grades[k] = "A"
-    return new_grades
-
-
 def calibrate_middle_grades(place, grades, totals, powers):
-    """川崎・浦和のB/C境界。点差による素点評価から既に動いた馬は保護する。"""
+    """川崎・浦和のB/C境界。素点評価から既に動いた馬は保護する。"""
     if place not in ("川崎", "浦和") or not totals or grades.keys() != totals.keys():
         return grades
     raw = _rank_from_totals(list(totals.items()))
@@ -7552,11 +7493,11 @@ def restrict_e_grades(grades, totals, powers, starts=None):
 
 
 def debut_grades(totals):
-    """新馬戦の一次評価。単独トップをS候補にし、最終判定で調教と初出走実績を確認。"""
+    """新馬戦は60点以上をS候補とし、最終判定で調教と初出走実績を確認。"""
     result = {}
     for name, value in totals.items():
         rank = 1 + sum(s > value for s in totals.values())
-        if rank == 1 and len(totals) >= 4 and sum(s == value for s in totals.values()) == 1:
+        if value >= 60:
             result[name] = "S"
         elif rank <= 3:
             result[name] = "A"
@@ -7578,6 +7519,7 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
             sc.pop("boundary_note", None)
             sc.pop("no_anchor", None)
             sc.pop("expanded_e", None)
+            sc.pop("kawasaki_note", None)
     if specialized is None:
         specialized = os.getenv("NANKAN_SPECIAL_GRADES", "1").lower() not in ("0", "false")
     if adaptive is None:
@@ -7618,6 +7560,8 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
     if (adaptive and nankan_tactics.enabled() and
             all(sc.get('grade_kind')==grade_policy.ORDINARY for u,sc in rows.items() if not horses[u].get('scratched'))):
         result = nankan_tactics.review(before_week or result, result, horses, rows, names, totals)
+        if place == "川崎":
+            result = kawasaki_grades.apply(result, horses, rows, names, totals, locks)
     return result
 
 
@@ -7645,8 +7589,6 @@ def _base_grades(grades, horses, scores, locks, place=None, race_title="", *, oi
     chosen = adjust_grades_by_jockey_choices(direct, horses)
     final = apply_score_floor_to_grades(chosen, horses, scores)
     final = apply_e_rescue_floor(final, horses, scores)
-    if not adaptive:
-        final = ensure_top_grade_presence(final)
     previous = final
     middle = calibrate_middle_grades(place, previous, totals, powers)
     final = restrict_e_grades(middle, totals, powers, starts)
@@ -7704,27 +7646,22 @@ def _base_grades(grades, horses, scores, locks, place=None, race_title="", *, oi
 
 
 def _grade_summary(grades, horses, scores):
-    """総合点首位と最終評価の違いを明示。同点時は馬番で優劣をつけない。"""
-    if not horses or not scores or any(not scores.get(str(u)) for u in horses):
+    """S〜Bへの昇降格とS〜Bからの変更を馬番順で説明する。"""
+    if not horses or not scores:
         return ""
-    pts = {u: _deterministic_total(scores[str(u)]) for u in horses}
-    bands = _rank_from_totals(list(pts.items()))
-    actual = {u: grades.get(_norm_horse_name(h["name"])) for u, h in horses.items()}
-    best = max(pts.values())
+    rows = {u: scores.get(str(u)) or scores.get(u) for u, h in horses.items() if not h.get("scratched")}
+    bands = _rank_from_totals([(u, _deterministic_total(sc)) for u, sc in rows.items() if sc])
     notes = []
-    for u in sorted(pts, key=int):
-        if pts[u] != best or not actual[u]:
+    for u in sorted(bands, key=int):
+        grade = _grade_for_display_name(grades, horses[u]["name"])
+        if rows[u].get("kawasaki_note"):
+            notes.append(f"[{u}] {rows[u]['kawasaki_note']}")
             continue
-        if bands[u] != actual[u]:
-            why = "・".join(scores[str(u)].get("grade_reasons", []))
-            reason = f"（{why}）" if why else ""
-            notes.append(f"[{u}] 点数判定{bands[u]}→最終{actual[u]}{reason}")
-        elif bands[u] == "S" and best < 75 and not scores[str(u)].get("grade_kind"):
-            notes.append(f"[{u}] S試行枠（70〜74点・15点差以上）")
-    if notes:
-        top = min(("SABCDE".index(g), -pts[u]) for u, g in actual.items() if g in ("S","A","B","C","D","E"))
-        targets = [u for u in sorted(pts, key=int) if actual[u] == "SABCDE"[top[0]] and pts[u] == -top[1]]
-        notes.append("最終評価首位 " + "".join(f"[{u}]" for u in targets))
+        if not grade or bands[u] == grade or (grade not in "SAB" and bands[u] not in "SAB"):
+            continue
+        why = "・".join(rows[u].get("grade_reasons") or [])
+        reason = f"（{why}）" if why else ""
+        notes.append(f"[{u}] 点数判定{bands[u]}→最終{grade}{reason}")
     return "\n".join(notes)
 
 
@@ -7916,7 +7853,7 @@ def apply_pattern_bonus(scored_data, horses_data, pace_speed_list, patterns):
 def format_deterministic_evaluation(horses_data: dict, cyokyo_data: dict, scored_data: dict, danwa_data: dict):
     apply_no_relative_scores(scored_data)
     apply_ability_allocation(scored_data)
-    field_review.apply(horses_data, scored_data, _deterministic_total,
+    field_review.apply(horses_data, scored_data,
                        enabled=ability_allocation_enabled() and not _is_jra_exchange_race(horses_data))
     totals = []
     for umaban in horses_data.keys():
@@ -10611,42 +10548,54 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     return tenkai_text, speed_data_list, pace_bonus_map
 
 
-def _score_leader_line(horses, scores):
-    """評価ランクとは独立した、出走馬分析と同じ合計点の表示。"""
-    if not horses or not scores or any(not scores.get(str(u)) for u in horses):
-        return ""
-    totals = {u: _deterministic_total(scores[str(u)]) for u in horses}
-    best = max(totals.values())
-    leaders = sorted((u for u, total in totals.items() if total == best), key=int)
-    if len(leaders) > 1:
-        numbers = "".join(f"[{u}]" for u in leaders)
-        return f"最高点（同点） {numbers} {best}点"
-    u = leaders[0]
-    line = f"最高点 [{u}]{horses[u]['name']} {best}点"
-    if len(totals) > 1:
-        gap = best - max(v for k, v in totals.items() if k != u)
-        line += f"（次点と{gap}点差）"
-    return line
+def _upper_grade_counts(rank_map):
+    s, a, b = (len(rank_map.get(grade, ())) for grade in "SAB")
+    return f"S〜B評価　計{s+a+b}頭（S{s}・A{a}・B{b}）"
+
+
+def _saved_evaluation(text):
+    """旧保存版の評価欄のみ整形。原本や各馬の点、印、調教欄は変更しない。"""
+    if not text:
+        return text
+    lines = text.splitlines()
+    cleaned = []
+    for line in lines:
+        label = line.strip()
+        if label.startswith(("最高点", "3着内候補", "最終評価首位", "D評価再確認", "S〜B評価")):
+            continue
+        if re.match(r"^\[\d+\] S試行枠", label):
+            continue
+        if label.startswith("予想判断"):
+            notes = label[len("予想判断"):].strip().split("／")
+            notes = [n for n in notes if n and not re.search("最高点|軸再考|次点|首位|点差", n)]
+            if not notes:
+                continue
+            line = "予想判断　" + "／".join(notes)
+        elif label.startswith("軸候補なし"):
+            line = "軸候補なし　S・A評価なし"
+        elif re.match(r"^(?:[SABCDE]判定根拠|\[\d+\] 点数判定)", label):
+            if re.search("最高点|次点|首位|点差", label):
+                continue
+        cleaned.append(line)
+        if label.startswith(("【総合評価】", "【評価一覧】")):
+            groups = re.findall(r"([SABCDEFG])((?:[ 　]*\[\d{1,2}\])+)", label)
+            if groups or "評価なし[" in label:
+                ranks = {g: [] for g in "SAB"}
+                for grade, nums in groups:
+                    if grade in ranks:
+                        ranks[grade].extend(re.findall(r"\d+", nums))
+                cleaned.append(_upper_grade_counts(ranks))
+    return "\n".join(cleaned)
 
 
 def build_evaluation_list(grades, horses_data, scored_data=None, current_course="", current_dist=None):
-    rank_map = {"S": [], "A": [], "B": [], "C": [], "D": [], "E": [], "無": []}
-    
+    rank_map = {grade: [] for grade in "SABCDE無"}
     for u, hd in horses_data.items():
-        name_norm = _norm_horse_name(hd["name"])
-        grade = grades.get(name_norm, "")
-        if not grade:
-            for k_norm, v in grades.items():
-                if k_norm and (k_norm in name_norm or name_norm in k_norm):
-                    grade = v
-                    break
-        if not grade:
-            grade = "無"
-        else:
-            grade = _rank_floor_e(grade)
-        if grade in rank_map: rank_map[grade].append(u)
-        else: rank_map[grade] = [u]
-            
+        if hd.get("scratched"):
+            continue
+        grade = _grade_for_display_name(grades, hd["name"], "無")
+        rank_map.setdefault(grade, []).append(u)
+
     eval_text = "【総合評価】"
     parts = []
     for r in ["S", "A", "B", "C", "D", "E", "無"]:
@@ -10657,29 +10606,22 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
     
     eval_text += "  " + "  ".join(parts)
 
-    leader = _score_leader_line(horses_data, scored_data)
-    if leader:
-        eval_text += "\n" + leader
-        picks = field_review.shortlist(horses_data, scored_data, _deterministic_total, current_course)
-        if picks:
-            first, second, third = picks
-            if field_review.use_partners(current_course):
-                eval_text += f"\n3着内候補　最高点[{first}] ＋ 相手[{second}][{third}]"
-            else:
-                eval_text += f"\n3着内候補　[{first}][{second}][{third}]（総合点順）"
+    if parts:
+        eval_text += "\n" + _upper_grade_counts(rank_map)
+    rows = {u: scored_data.get(str(u)) or scored_data.get(u) for numbers in rank_map.values()
+            for u in numbers} if scored_data else {}
+    if rows and all(rows.values()):
         field = []
         for grade, numbers in rank_map.items():
             for u in numbers:
-                score = scored_data[str(u)]
+                score = rows[u]
                 power = re.search(r"(?<!前)P:(\d+)", horses_data[u].get("display_power") or "")
                 field.append((grade, _deterministic_total(score),
                               int(power[1]) if power else None, score.get("days_since_start")))
         confidence = coverage(field)
         if confidence:
             eval_text += "\n" + confidence.line()
-            ranked = sorted(field, key=lambda row: -row[1])
-            gap = ranked[0][1] - ranked[1][1]
-            cautions = race_cautions(current_course, confidence, gap, ranked[0][0])
+            cautions = race_cautions(current_course, confidence)
             if cautions:
                 eval_text += "\n予想判断　" + "／".join(cautions)
         note = _grade_summary(grades, horses_data, scored_data)
@@ -10691,9 +10633,8 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
                        if sc and sc.get("grade_kind")), None)
         if policy:
             eval_text += f"\n判定区分　{policy}"
-            no_anchor = next((sc.get("no_anchor") for sc in scored_data.values() if sc and sc.get("no_anchor")), "")
-            if no_anchor:
-                eval_text += f"\n軸候補なし　{no_anchor}（S・Aなし）"
+            if not rank_map["S"] and not rank_map["A"]:
+                eval_text += "\n軸候補なし　S・A評価なし"
             for grade in ("S", "D", "E"):
                 for u in rank_map[grade]:
                     sc = scored_data.get(str(u)) or scored_data.get(u) or {}
@@ -10954,6 +10895,8 @@ def _ride_styles_html(escaped_line):
 
 def generate_html_output(year, month, day, place_name, r_num, header1, pace_text, eval_list_text, match_txt, ai_out_clean, details_text, index_table_html="(相対評価データなし)", speed_index_html="(指数データなし)"):
     
+    eval_list_text = _saved_evaluation(eval_list_text)
+
     def format_rank_text(text):
         t = html.escape(text)
         t = re.sub(r'([SABCDEFG])([①-⑳]*)', lambda m: f'<span class="rank-{m.group(1)}">{m.group(1)}{m.group(2)}</span>', t)
@@ -11387,7 +11330,7 @@ def generate_combined_html(year, month, day, place_name, race_results):
             end_pos = positions[pi + 1][0] if pi + 1 < len(positions) else len(text_val)
             content = text_val[pos:end_pos].strip()
             if key == 'pace': pace_part = content
-            elif key == 'eval': eval_part = content
+            elif key == 'eval': eval_part = _saved_evaluation(content)
             elif key == 'match': match_part = content
             elif key == 'index': index_part = content.replace('【相対評価】', '').strip()
             elif key == 'ai': ai_part = content.replace('【出走馬分析】', '').strip()
@@ -11803,7 +11746,8 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                         )
                         cache_needs_refresh = cache_needs_refresh or (
                             mode in ("dify", "normal", "relative", "pace")
-                            and cached_data.get("score_policy") != SCORE_POLICY_VERSION
+                            and (cached_data.get("score_policy") != SCORE_POLICY_VERSION
+                                 or re.search(r"^(?:最高点|3着内候補|最終評価首位)", data_text, re.M))
                         )
                         cache_needs_refresh = cache_needs_refresh or (
                             cached_data.get("speed_reference_signature")
@@ -12061,7 +12005,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                 yield {"type": "status", "data": f"📊 {r_num}R 採点中..."}
                 ai_out_clean, grades = format_deterministic_evaluation(nk_data["horses"], cyokyo, scored_data, danwa)
 
-                # 順序: 素点バンド → 内部ロック(同場の確定勝敗) → 騎手選択 → 点数下限 → S/A保証。
+                # 順序: 素点バンド → 内部ロック(同場の確定勝敗) → 騎手選択 → 点数下限。
                 # 対戦表は⑥加点で取り込んだので降格パス(adjust_grades_by_matchups)は廃止。
                 grades = finalize_grades(grades, nk_data["horses"], scored_data, rank_locks, place_name, header1)
 

@@ -43,23 +43,23 @@ def recent_ranks(horse):
     return history
 
 
-def new_horse(grade, horse, sc, gap, size, deficit, bottom):
+def new_horse(grade, horse, sc, points, size):
     rates = debut_rates(horse.get('hist'))
     extra = number(sc.get('score_chokyo_top')) + number(sc.get('score_chokyo_best'))
     training = number(sc.get('score_4')) + extra
     if grade == 'S':
         # 多頭数では基本の調教点に加え、調教順位か自己ベストの裏付けも求める。
-        if (size >= 5 and gap >= 5 and rates and min(rates) >= 20 and training >= 7
+        if (size >= 5 and points >= 60 and rates and min(rates) >= 20 and training >= 7
                 and (size < 8 or extra >= 2) and number(sc.get('score_condition')) >= 0):
-            return 'S', f'初出走勝率 騎手{rates[0]:g}%／調教師{rates[1]:g}%、調教計{training}点、次点と{gap}点差'
-        return 'A', '新馬・初出走実績、調教、点差のS基準に届かず'
-    if (grade == 'D' and size >= 8 and bottom and deficit >= 15 and rates
+            return 'S', f'初出走勝率 騎手{rates[0]:g}%／調教師{rates[1]:g}%、調教計{training}点'
+        return 'A', '新馬・初出走実績、調教、総合点のS基準に届かず'
+    if (grade == 'D' and size >= 8 and points < 20 and rates
             and 0 < min(rates) and max(rates) <= 5 and 0 < training <= 3):
-        return 'E', '初出走勝率が双方5%以下、調教低位、総合最下位'
+        return 'E', '初出走勝率が双方5%以下、調教低位、総合20点未満'
     return grade, ''
 
 
-def ordinary(grade, sc, gap, size):
+def ordinary(grade, sc, points, size):
     # Eは速度・逃げ型の救済と近3走を使う既存の通常戦基準を引き継ぐ。
     if grade == 'E':
         if sc.get('oi_extended_e'):
@@ -70,13 +70,13 @@ def ordinary(grade, sc, gap, size):
     speed = number(sc.get('common_speed_rank'))
     jockey = number(sc.get('jockey_p_base'))
     last = number(sc.get('ability_last_rank'))
-    limits = [(size >= 8, '8頭以上'), (gap >= 10, '次点と10点差以上'),
+    limits = [(size >= 8, '8頭以上'), (points >= 70, '総合70点以上'),
               (1 <= speed <= 2, '速度2位以内'), (jockey >= 8, '現騎手P8以上'),
               (1 <= last <= 3, '南関前走3着以内')]
     missing = [label for passed, label in limits if not passed]
     if missing:
         return 'A', 'S条件未達　' + '・'.join(missing)
-    return 'S', f'速度{speed}位、現騎手P{jockey}、南関前走{last}着、次点と{gap}点差'
+    return 'S', f'速度{speed}位、現騎手P{jockey}、南関前走{last}着'
 
 
 def exchange(grade, horse, sc, size, central, count, graded):
@@ -115,14 +115,12 @@ def apply(grades, horses, scores, names, totals, title, debut, *, adaptive=False
             continue
         g = grades[name]
         sc = scores[u]
-        gap = totals[u] - max((totals[v] for v in active if v != u), default=totals[u])
         if mixed:
             decisions[u] = exchange(g, h, sc, len(active), u in central, len(central), graded)
         elif debut:
-            decisions[u] = new_horse(g, h, sc, gap, len(active),
-                                     max(points) - totals[u], totals[u] == min(points))
+            decisions[u] = new_horse(g, h, sc, totals[u], len(active))
         else:
-            decisions[u] = ordinary(g, sc, gap, len(active))
+            decisions[u] = ordinary(g, sc, totals[u], len(active))
     candidates = sum(g == 'S' for g, _ in decisions.values())
     for u, (new, why) in decisions.items():
         if mixed and new == 'S' and candidates > 1:
@@ -148,7 +146,7 @@ def low_candidate(sc, points, size, power):
             and len(starts) == 3 and all(rank >= 4 and pos >= 1 for rank, pos in starts))
 
 
-def adjust_ordinary(grade, sc, points, size, rank, gap):
+def adjust_ordinary(grade, sc, points, size, rank):
     """上位は優位の裏付け、下位は巻き返し材料で境界を決める。"""
     speed = number(sc.get('common_speed_rank'))
     rider = number(sc.get('jockey_p_base'))
@@ -159,9 +157,11 @@ def adjust_ordinary(grade, sc, points, size, rank, gap):
     placed = sum(1 <= finish <= 3 for finish, _ in starts)
     front = sum(1 <= pos <= 3 for _, pos in starts)
     if grade in ('S', 'A'):
+        if points < 60:
+            return 'B', 'Aの総合60点基準に届かず'
         # 直接対決等ですでに下がった馬の再昇格は行わない。
         extra = (grade == 'A' and not sc.get('grade_reasons') and size >= 8
-                 and points >= 60 and gap >= 10 and speed == 1 and rider >= 8
+                 and points >= 65 and speed == 1 and rider >= 8
                  and 1 <= last <= 3 and 1 <= days < 90 and number(sc.get('score_condition')) >= 0)
         if grade == 'S' or extra:
             if days >= 90 and number(sc.get('score_4')) == 0:
@@ -170,7 +170,7 @@ def adjust_ordinary(grade, sc, points, size, rank, gap):
                     and placed < 3 and pace >= 4):
                 return 'A', '近3走で先頭通過が複数、圏外歴もあり先行加点を割り引き'
             if extra:
-                return 'S', f'速度1位、現騎手P{rider}、南関前走{last}着、次点と{gap}点差'
+                return 'S', f'速度1位、現騎手P{rider}、南関前走{last}着'
         return grade, ''
     if grade not in ('D', 'E'):
         return grade, ''
@@ -202,17 +202,16 @@ def adjust_ordinary(grade, sc, points, size, rank, gap):
 
 def rebalance(result, active, scores, names, totals, kind, central):
     """混戦時には上位を強制しない。総合点とレース内順位は変更しない。"""
-    points = sorted((totals[u] for u in active), reverse=True)
+    points = [totals[u] for u in active]
     for u in active:
         name, sc = names[u], scores[u]
         grade = result.get(name)
         if not grade:
             continue
         rank = 1 + sum(v > totals[u] for v in points)
-        gap = totals[u] - (points[1] if rank == 1 and len(points) > 1 else points[0])
         new, why = grade, ''
         if kind == ORDINARY:
-            new, why = adjust_ordinary(grade, sc, totals[u], len(active), rank, gap)
+            new, why = adjust_ordinary(grade, sc, totals[u], len(active), rank)
             if new == 'E' and sc.get('expanded_e'):
                 why = '総合20点以下、表示P3以下、速度6位以下、南関近3走すべて4着以下'
         elif kind == EXCHANGE and grade == 'D':
@@ -223,20 +222,7 @@ def rebalance(result, active, scores, names, totals, kind, central):
             sc['boundary_note'] = why
             if new != grade:
                 sc.setdefault('grade_reasons', []).append(why)
-    if 'S' in result.values():
-        return result
-    reason = ''
-    if len(points) >= 3 and points[0] - points[2] <= 5:
-        reason = '混戦・上位3頭が5点差以内'
-    elif kind == ORDINARY and points[0] < 55:
-        reason = '最上位が55点未満'
-    for u in active:
-        name, sc = names[u], scores[u]
-        if reason and result.get(name) == 'A':
-            result[name] = 'B'
-            sc['boundary_note'] = reason
-            sc.setdefault('grade_reasons', []).append(reason)
-    if 'A' not in result.values():
+    if not any(result.get(names[u]) in ('S', 'A') for u in active):
         for u in active:
-            scores[u]['no_anchor'] = reason or '対戦・騎手補正後に上位候補なし'
+            scores[u]['no_anchor'] = '最終評価でS・A該当なし'
     return result

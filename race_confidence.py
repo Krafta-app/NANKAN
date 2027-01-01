@@ -45,17 +45,12 @@ def coverage(rows):
     return Coverage(score, len(high), len(rows), gap, riders, *rest)
 
 
-def race_cautions(place, confidence, gap, leader_grade):
-    """発走前の全頭で判断する。軸を固定できるかと相手を絞れるかは別。"""
+def race_cautions(place, confidence):
+    """出走頭数とS〜B評価の層からレース全体の注意点を示す。"""
     if place not in ("浦和", "大井") or confidence is None:
         return []
     notes = []
-    if gap > 0 and leader_grade in ("B", "C", "D", "E"):
-        notes.append("軸再考（最高点馬がB以下）")
-    elif gap <= 4:
-        reason = "首位同点" if gap == 0 else f"次点と{gap}点差"
-        notes.append(f"1着固定注意（{reason}）")
-    elif confidence.level == "高":
+    if confidence.level == "高":
         notes.append("1着固定注意（B以上の層が厚い）")
     if confidence.total >= 12 and confidence.level == "低":
         label = "三連複見送り候補" if place == "大井" else "相手難"

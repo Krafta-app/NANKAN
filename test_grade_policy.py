@@ -33,10 +33,20 @@ class GradeBoundaries(unittest.TestCase):
                           ('ability_last_rank',4), ('ability_last_rank',None)]:
             with patch.dict(self.first,{key:value}):
                 self.assertEqual(self.grade()['馬1'],'A')
-        self.assertEqual(gp.ordinary('S',self.first,9,10)[0],'A')
-        self.assertEqual(gp.ordinary('S',self.first,10,7)[0],'A')
-        self.assertEqual(gp.ordinary('B',self.first,15,10)[0],'B')
+        self.assertEqual(gp.ordinary('S',self.first,69,10)[0],'A')
+        self.assertEqual(gp.ordinary('S',self.first,70,7)[0],'A')
+        self.assertEqual(gp.ordinary('S',self.first,70,8)[0],'S')
+        self.assertEqual(gp.ordinary('B',self.first,50,10)[0],'B')
         self.assertEqual(gp.ordinary('E',self.first,15,10)[0],'E')
+
+    def test_two_s_candidates_remain_on_their_own_merits(self):
+        self.scores['2'].update(score_ability=65, score_4=5, jockey_p_base=8,
+                                ability_last_rank=3, common_speed_rank=1)
+        for bonus in (5, 10, 15):
+            with patch.dict(self.scores['2'], score_4=bonus):
+                grades = self.grade()
+                self.assertEqual([grades['馬1'], grades['馬2']], ['S', 'S'])
+                self.assertIn('S〜B評価　計2頭（S2・A0・B0）', self.text(grades))
 
     def test_debut_requires_support(self):
         self.assertEqual(self.grade('２歳新馬')['馬1'],'A')
@@ -54,8 +64,11 @@ class GradeBoundaries(unittest.TestCase):
     def test_debut_low(self):
         h={'hist':[dict(text='初出走時勝率 騎手 4.9 調教師5.0')]}
         for data,expected in [(h,'E'), ({},'D'), ({'hist':[dict(text='初出走時勝率 騎手0調教師0')]},'D')]:
-            self.assertEqual(gp.new_horse('D',data,{'score_4':3},-16,9,16,True)[0],expected)
-        self.assertEqual(gp.new_horse('D',h,{'score_4':0},-16,9,16,True)[0],'D')
+            self.assertEqual(gp.new_horse('D',data,{'score_4':3},19,8)[0],expected)
+        self.assertEqual(gp.new_horse('D',h,{'score_4':0},19,8)[0],'D')
+
+        self.assertEqual(gp.new_horse('D',h,{'score_4':3},20,8)[0],'D')
+        self.assertEqual(gp.new_horse('D',h,{'score_4':3},19,7)[0],'D')
 
     def test_exchange_and_transfer(self):
         runs = [dict(rank=i,place='JRA') for i in (1,2,3,2,6)]
@@ -84,4 +97,7 @@ class GradeBoundaries(unittest.TestCase):
         self.assertNotIn('E',self.grade().values())
         self.assertEqual(self.grade('交流（ＪｐｎⅡ）')['馬10'],'E')
         self.scores['10']['common_speed_rank']=None
+        # 30点はC、29点はD。速度不明のため地方馬のE条件から外れる。
+        self.assertEqual(self.grade('交流（ＪｐｎⅡ）')['馬10'],'C')
+        self.scores['10']['score_4']=4
         self.assertEqual(self.grade('交流（ＪｐｎⅡ）')['馬10'],'D')

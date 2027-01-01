@@ -47,8 +47,8 @@ module.exports = async function handler(req, res) {
       }
 
       let winner = "";
-      let saHit = false;
-      let saWin = false;
+      let upperHit = false;
+      let upperWin = false;
       for (const [horseName, tier] of Object.entries(race.grades || {})) {
         const rank = rankByName.get(String(horseName).replace(/\s/g, ""));
         if (!rank) continue;
@@ -58,8 +58,8 @@ module.exports = async function handler(req, res) {
         if (rank === 1) item.win += 1;
         if (rank <= 2) item.ren += 1;
         if (rank <= 3) item.fuku += 1;
-        if (["S", "A", "主力", "一軍"].includes(tier) && rank <= 3) saHit = true;
-        if (["S", "A", "主力", "一軍"].includes(tier) && rank === 1) saWin = true;
+        if (["S", "A", "B", "主力", "一軍"].includes(tier) && rank <= 3) upperHit = true;
+        if (["S", "A", "B", "主力", "一軍"].includes(tier) && rank === 1) upperWin = true;
       }
 
       rows.push({
@@ -69,7 +69,7 @@ module.exports = async function handler(req, res) {
         race_num: race.race_num,
         race_name: race.race_name,
         winner,
-        hit_label: saWin ? "勝ち" : saHit ? "複勝圏" : "外れ",
+        hit_label: upperWin ? "勝ち" : upperHit ? "複勝圏" : "外れ",
       });
     }
 

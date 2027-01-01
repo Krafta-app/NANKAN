@@ -4,7 +4,7 @@ import keiba_bot as kb
 
 class MiddleGradeTest(unittest.TestCase):
     def setUp(self):
-        self.points = dict(zip("甲乙丙丁戊己庚辛壬癸", [60,58,55,53,49,49,48,47,37,22]))
+        self.points = dict(zip("甲乙丙丁戊己庚辛壬癸", [62,60,58,55,53,53,51,50,49,22]))
         self.grades = kb._rank_from_totals(list(self.points.items()))
         self.power = dict(zip(self.points, [1,2,3,4,6,6,6,7,10,15]))
 
@@ -79,6 +79,11 @@ class DebutGradeTest(unittest.TestCase):
             self.assertFalse(kb.is_debut_race(title))
         self.assertEqual(list(kb.debut_grades(dict(enumerate([45,45,44,40,40,35,30,25]))).values()),
                          list("AAABBCCD"))
+
+    def test_debut_threshold_is_absolute(self):
+        grades = kb.debut_grades(dict(enumerate([81,60,60,59,58,55,54,51])))
+        self.assertEqual(list(grades.values()), list('SSSBBCCD'))
+        self.assertEqual(kb.debut_grades({1:59,2:20,3:17})[1], 'A')
 
     def test_debut_route_only(self):
         horses = {str(i):dict(name=f"馬{i}") for i in range(8)}

@@ -1,3 +1,5 @@
+const { rankSummary } = require("./_grades");
+
 const PLACE_BY_CODE = {
   "10": "大井",
   "11": "川崎",
@@ -230,7 +232,7 @@ function compactRace(row) {
     has_result: Number(row.has_result || 0) === 1,
     grades: parseJsonField(row.grades_json, {}),
     uma_ids: parseJsonField(row.uma_ids_json, {}),
-    eval_list_text: row.eval_list_text || "",
+    eval_list_text: rankSummary(row.eval_list_text),
   };
 }
 

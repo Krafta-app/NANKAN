@@ -472,15 +472,6 @@ body[data-course] .control-band { display: none; }
   border-radius: 4px;
 }
 .eval-panel .horse-jump:hover { background: var(--course-bg); }
-.eval-line.oi-review {
-  background: #eef4fa;
-  color: #284866;
-  border-left: 3px solid #547da1;
-  padding: 5px 9px;
-  margin: 4px 0;
-  font-weight: 700;
-}
-
 .tab-panel {
   display: none;
   padding: 14px;
@@ -1967,17 +1958,29 @@ textarea {
   .rl-axis.rl-caution { padding: 1px 2px; font-size: 10px; }
 }
 
-.eval-line.score-leader {
-  background: #e2f5ed;
-  color: #104e3b;
-  border-left: 3px solid #198362;
-  padding: 5px 9px;
-  font-weight: 700;
+.rl-grades {
+  font-weight: 800;
+  color: var(--green);
+  white-space: nowrap;
 }
-.eval-line.axis-pick {color:var(--green);font-weight:800;background:#eaf5ee;padding:5px 8px;border-radius:6px}
+.eval-grades {
+  padding: 6px 8px;
+  border-radius: 6px 6px 0 0;
+  background: var(--green-2);
+  color: var(--green);
+  font-weight: 800;
+}
+.eval-rank-row.is-upper {
+  background: #f1f8f4;
+  font-size: 13px;
+}
+.eval-line.axis-pick {
+  color: var(--green);
+  font-weight: 800;
+}
 #panelAi .horse-header {scroll-margin-top:100px}
 
-.eval-rank-row { display: grid; grid-template-columns: 24px 1fr; align-items: baseline; padding-block: 3px; }
+.eval-rank-row { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: baseline; padding: 4px 8px; }
 .eval-rank-items { display: flex; gap: 4px 8px; flex-wrap: wrap; }
 .eval-rank-row .eval-chip { margin: 0; }
 .eval-rank-row .horse-jump { min-width: 30px; }
@@ -2000,15 +2003,6 @@ textarea {
 .eval-training .eval-chip { margin-right: 3px; }
 .eval-training .chokyo-detail { font-size: 11px; white-space: nowrap; }
 .eval-panel .eval-line { line-height: 1.65; overflow-wrap: anywhere; }
-.eval-panel > .axis-pick { padding: 6px 8px; }
-.eval-panel > .axis-pick:has(+ .axis-score) { border-radius: 5px 5px 0 0; }
-.eval-panel > .axis-score {
-  padding: 0 8px 6px;
-  border-radius: 0 0 5px 5px;
-  background: #eaf5ee;
-  color: var(--green);
-}
-.eval-panel > .score-leader { background: none; border: 0; padding: 4px 0; color: var(--ink); }
 .eval-panel > .rl-caution { margin-top: 3px; padding: 5px 8px; }
 .eval-details { border-top: 1px solid var(--line); }
 .eval-line + .eval-details { margin-top: 9px; }

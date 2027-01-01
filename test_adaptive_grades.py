@@ -23,7 +23,10 @@ class AdaptiveGrades(unittest.TestCase):
         return kb.finalize_grades(self.grades, self.horses, self.scores, [], '船橋',
                                   specialized=True, adaptive=adaptive)
 
-    def test_strong_winner_and_recalculation(self):
+    def test_strong_candidate_and_recalculation(self):
+        self.first['score_ability'] = 64
+        self.assertEqual(self.grade()['馬1'], 'A')
+        self.first['score_ability'] = 65
         self.assertEqual(self.grade(False)['馬1'], 'A')
         self.assertEqual(self.grade()['馬1'], 'S')
         self.first['days_since_start'] = 90
@@ -39,24 +42,26 @@ class AdaptiveGrades(unittest.TestCase):
         self.first['e_recent_starts'][1] = (2, 2)
         self.assertEqual(self.grade()['馬1'], 'S')
 
-    def test_mixed_and_weak_fields(self):
-        self.scores['2']['score_ability'] = 57
-        self.scores['3']['score_ability'] = 55
+    def test_a_threshold_independent_of_other_scores(self):
+        # 同点・僅差・離れた組み合わせでも、この馬の条件だけで判定する。
+        for second, third in [(60, 60), (59, 58), (85, 70), (40, 35)]:
+            with self.subTest(second=second, third=third):
+                self.scores['2']['score_ability'] = second
+                self.scores['3']['score_ability'] = third
+                self.assertEqual(self.grade()['馬1'], 'A')
+                self.assertNotIn('no_anchor', self.first)
+        self.first['score_ability'] = 59
         self.assertEqual(self.grade()['馬1'], 'B')
-        self.assertIn('混戦', self.first['no_anchor'])
-        self.scores['3']['score_ability'] = 54
+        self.assertIn('S・A該当なし', self.first['no_anchor'])
+        self.first['score_ability'] = 60
         self.assertEqual(self.grade()['馬1'], 'A')
         self.assertNotIn('no_anchor', self.first)
-        self.scores['2']['score_ability'] = self.scores['3']['score_ability'] = 40
-        self.first['score_ability'] = 54
-        self.assertEqual(self.grade()['馬1'], 'B')
-        self.assertIn('55点', self.first['no_anchor'])
 
     def test_no_forced_axis_after_locks(self):
         with patch.object(kb, 'apply_internal_rank_locks', return_value={**self.grades, '馬1':'B'}):
-            self.assertEqual(self.grade(False)['馬1'], 'A')
+            self.assertEqual(self.grade(False)['馬1'], 'B')
             self.assertEqual(self.grade()['馬1'], 'B')
-            self.assertIn('候補なし', self.first['no_anchor'])
+            self.assertIn('S・A該当なし', self.first['no_anchor'])
 
     def test_lower_boundary(self):
         self.assertEqual(self.grade(False)['馬10'], 'D')

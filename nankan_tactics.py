@@ -178,9 +178,9 @@ def front(x,moves,model):
     pace='H' if z>.4 else 'S' if z<-.4 else 'M'
     return order,pace
 
-def decision(current,base,points,top,speed,rank,merit,place,locked):
-    if current=='A' and speed!=1 and points<top:
-        return 'B','総合点が首位未満で速度首位の裏付けなし'
+def decision(current,base,points,speed,rank,merit,place,locked):
+    if current=='A' and speed!=1 and points<65:
+        return 'B','総合65点未満で速度指数1位の裏付けなし'
     if not locked and current=='C' and base=='C' and rank<=3 and points>=35:
         if merit>0 or 1<=speed<=3:
             return 'B',f'想定{rank}番手、' + ('先行条件が合う' if merit>0 else f'速度{speed}位')
@@ -224,7 +224,6 @@ def review(base,local,horses,scores,names,totals):
     if not active or not all('tactic_rank' in horses[u] for u in active):
         return local
     result=dict(local)
-    top=max(totals[u] for u in active)
     for u in active:
         name=names[u]
         before=local[name]
@@ -233,7 +232,7 @@ def review(base,local,horses,scores,names,totals):
         rank=h['tactic_rank']
         speed=int(sc.get('common_speed_rank') or 0)
         locked=bool({'直接対決','前走騎手が他馬に騎乗'}.intersection(sc.get('grade_reasons') or ())) or '2連敗' in (sc.get('boundary_note') or '')
-        after,reason=decision(before,base[name],totals[u],top,speed,rank,h['tactic_merit'],h['tactic_place'],locked)
+        after,reason=decision(before,base[name],totals[u],speed,rank,h['tactic_merit'],h['tactic_place'],locked)
         # 判定後のDだけが対象。対戦相手への連敗があっても同距離実績等で再評価。
         if after=='D':
             reason=nankan_review.rescue(h,totals[u])
