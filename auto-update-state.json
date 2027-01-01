@@ -87,5 +87,24 @@
     "completed_at": "2027-01-02T02:31:13.649776+09:00",
     "backend": "supabase",
     "score_policy": "v20270102_form_rider"
+  },
+  "20270103211103": {
+    "races": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "completed_at": "2027-01-02T02:40:13.379723+09:00",
+    "backend": "supabase",
+    "score_policy": "v20270102_form_rider"
   }
 }
