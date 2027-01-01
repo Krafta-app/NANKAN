@@ -210,6 +210,9 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
         if chosen != new:
             horses[chosen[0]]["rider_lead_note"] = "馬の序盤予測と、今回の馬に当てはまる騎手の実績を比べて先頭候補を変更。"
             new = chosen
+    if not mixed and os.getenv('NANKAN_SEQUENCE', '1').lower() not in ('0','false'):
+        import sequence_model
+        new=sequence_model.apply(history,day,course,distance,horses,new,model,estimates)
     challenger=nankan_review.lead_pair(new,model,estimates)[1]
     confidence=nankan_review.confidence(new,band,z,estimates)
     if course!='大井':

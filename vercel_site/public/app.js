@@ -970,6 +970,7 @@ function riderPosition(sentence, horses) {
   }).replace(/^[はが]/,"").replace(/。$/, "")
     .replace("外枠側から","").replace("の外に並びかける", "の外に並ぶ")
     .replace("の外から、一歩控えて追走する想定","の外で控える")
+    .replace("の内で控えて追走する想定","の内で控える")
     .replace("を先に行かせ、内の番手を狙う想定","の内から番手へ")
     .replace("より内から発走。包まれるなら位置を下げる可能性","の内枠、包まれ注意")
     .replace("序盤の通過順がなく、位置取りは保留","位置取り保留")
@@ -983,12 +984,15 @@ function addRiderGuide(guide, rider, add) {
     add(guide, "div", "", "旧集計　前走の位置別に、最初の通過点で3番手以内だった割合を表示。馬の序盤は左が最新です。");
     return;
   }
-  if (rider.conditions[1].type === "先行") {
-    add(guide, "div", "", "通過順の最初の数字　1＝逃げ、1〜3＝先行");
-  }
-  add(guide, "div", "", "緑は今回の馬に該当。±は南関平均との差。");
   const help = add(guide, "details", "");
-  add(help, "summary", "", "逃げ率と先行率の見方");
+  const intro = add(help, "summary", "");
+  add(intro, "span", "", "騎手の逃げ率・先行率");
+  add(intro, "strong", "rider-key", "緑は該当");
+  add(intro, "span", "rider-muted", "灰は参考");
+  if (rider.conditions[1].type === "先行") {
+    add(help, "p", "", "通過順の最初の数字　1＝逃げ、1〜3＝先行");
+  }
+  add(help, "p", "", "緑の太字は今回の馬に該当し、同条件で12騎乗以上。灰色は参考値です。騎手名を押すと該当条件・回数・南関平均との差が開きます。");
   add(help, "p", "", "逃げ率　近3走で逃げて1着、または3番人気以下で逃げて2着の馬に騎乗し、次走も逃げた割合。");
   if (rider.conditions[1].type === "初角先行") {
     add(help, "p", "", "先行率　前走の最初のコーナーで3番手以内だった馬に騎乗し、次走も最初のコーナーで3番手以内に付けた割合。");
@@ -998,36 +1002,41 @@ function addRiderGuide(guide, rider, add) {
     add(help, "p", "", "先行率　前走で3番手以内だった馬に騎乗し、次走も3番手以内に付けた割合。");
     add(help, "p", "", "例　「6→3→6」は6番手、「3→5→5」は3番手。馬の序盤は左が最新です。");
   }
-  add(help, "p", "", "南関4場の過去180日間を集計し、各出走の前180日以内の近走で判定します。詳細で逃げ・先行の回数／騎乗数を確認できます。");
+  add(help, "p", "", "南関4場の過去180日間を集計し、各出走の前180日以内の近走で判定します。");
   add(help, "p", "", "今回の馬が条件を満たしても12走未満は「参考」、騎乗がなければ「—」。馬の情報が足りない場合は「不明」です。");
 }
 
 function addRiderComparison(summary, details, rider, history, add) {
   summary.className = "rider-comparison";
   const meta = add(summary, "span", "rider-meta");
-  add(meta, "strong", "rider-name", rider.name === "騎手未定" ? rider.name : rider.name + "騎手");
-  const positions = add(meta, "span", "rider-history");
-  add(positions, "span", "rider-prefix", "馬の");
-  positions.append("序盤 " + (history ? history[1] + "番手" : "記録なし"));
-  add(meta, "span", "rider-toggle", "詳細");
+  const name = add(meta, "strong", "rider-name", rider.name);
+  if (rider.name !== "騎手未定") add(name, "span", "rider-suffix", "騎手");
+  const historyText = "馬の序盤 " + (history ? history[1] + "番手" : "記録なし");
+  add(meta, "span", "rider-recent", historyText);
   const measures = add(summary, "span", "rider-measures");
+  const toggle = add(summary, "span", "rider-toggle");
+  add(toggle, "span", "", "詳細");
+  const label = [name.textContent];
+  add(details, "div", "rider-history", historyText);
   for (const item of rider.conditions) {
     const box = add(measures, "span", "rider-measure");
     box.dataset.applies = item.applies;
     const title = item.type === "逃げ" ? "逃げ好走馬の逃げ率"
       : item.type === "初角先行" ? "最初の角での先行率" : "前走先行馬の先行率";
-    add(box, "span", "rider-condition", title);
+    add(box, "span", "rider-condition", item.type === "初角先行" ? "先行" : item.type);
     add(box, "strong", "rider-rate", item.rate);
     const diff = riderDifference(item);
     box.dataset.compared = String(!!diff);
     const hint = item.applies === "該当" ? (item.count ? "参考" : "記録なし") : item.applies;
-    add(box, "span", diff ? "rider-delta" : "rider-applies", diff || hint);
+    label.push(title + " " + item.rate + " " + (diff ? "該当" : hint));
     const line = add(details, "div", "rider-counts");
-    add(line, "strong", "", item.type + "率");
-    add(line, "span", "", item.applies);
-    add(line, "span", "", item.count ? item.successes + "/" + item.count + "走" : "騎乗なし");
-    add(line, "span", "", "南関平均 " + item.average);
+    add(line, "strong", "rider-title", title);
+    add(line, "span", "rider-applies", diff ? item.applies : hint);
+    add(line, "span", "rider-sample", item.count ? item.successes + "/" + item.count + "走" : "騎乗なし");
+    add(line, "span", "rider-average", "南関平均 " + item.average);
+    if (diff) add(line, "strong", "rider-delta", diff);
   }
+  summary.setAttribute("aria-label", label.join("、") + "。詳細");
   add(details, "div", "rider-period", "集計期間　" + rider.period);
 }
 
@@ -1080,6 +1089,7 @@ function renderRiderTendencies(pre, horses) {
     add(head, "span", "rider-position", riderPosition(sentence.slice(title.length).trim(), horses));
     const details = add(row, "details", "rider-facts");
     if (rider.conditions) {
+      row.classList.add("rider-compact");
       addRiderComparison(add(details, "summary", ""), details, rider, history, add);
     } else {
       // 旧予想の先行率は新しい2条件に換算しない。

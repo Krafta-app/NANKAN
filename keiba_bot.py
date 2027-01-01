@@ -9798,6 +9798,8 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
             if same:
                 switch = f"{last}から{rider}へ（この馬との近走は序盤" + "・".join(map(str, same)) + "番手）"
             facts.append(switch)
+        if horse.get("sequence_note"):
+            facts.append(horse["sequence_note"])
         lines.append(sentence + trend_line + "\n[[SMALL]]" + "／".join(facts) + "[[/SMALL]]")
         previous = p
     return lines
@@ -9820,7 +9822,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     for horse in horses_data.values():
         horse.pop("oi_h2h_protected", None)
         horse.pop("oi_front_rank", None)
-        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate","rider_lead_note"):
+        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate","rider_lead_note","sequence_note"):
             horse.pop(key,None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
@@ -10527,7 +10529,9 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
             uma_key = str(p["umaban"])
             pace_bonus_map[uma_key] = pace_bonus_map.get(uma_key, 0) + front_bonus
         tenkai_text += (
-            f"◆競馬場距離加点：想定隊列の前{front_count}頭に+{front_bonus}"
+            f"◆競馬場距離加点：基礎予想の前{front_count}頭"
+            + "".join(_circled_num(p["umaban"]) for p in ordered_predictions[:front_count])
+            + f"に+{front_bonus}"
             f"（逃げ先行勝率{front_rate:.1f}%）\n"
         )
 

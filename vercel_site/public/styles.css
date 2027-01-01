@@ -2083,8 +2083,8 @@ textarea {
 
 /* 最初の通過点。騎手と馬の実績を別々に読む。 */
 .rider-guide, .rider-row { white-space: normal; line-height: 1.5; overflow-wrap: anywhere; }
-.rider-guide { font-size: 12px; color: var(--muted); background: #f2f6f4; border-radius: 5px; padding: 8px 10px; margin: 6px 0; }
-.rider-guide summary { margin-top: 3px; cursor: pointer; color: var(--green); font-weight: 700; }
+.rider-guide { font-size: 12px; color: var(--muted); background: #f2f6f4; border-radius: 5px; padding: 4px 7px; margin: 4px 0; }
+.rider-guide summary { display:flex; align-items:center; gap:5px; flex-wrap:wrap; min-height:24px; list-style:none; cursor: pointer; color: var(--green); font-weight: 700; }
 .rider-guide p { margin: 5px 0 0; }
 .rider-row { border-bottom: 1px solid var(--line); padding: 9px 0 7px; }
 .rider-head, .rider-stats, .rider-facts summary { display: flex; align-items: center; gap: 3px 7px; flex-wrap: wrap; }
@@ -2108,40 +2108,120 @@ textarea {
   .rider-stats { gap: 3px 5px; font-size: 11px; }
   .rider-head strong { font-size: 13px; }
 }
-/* 騎手が同条件の馬で取った位置。展開予想と過去の実測値を分けて表示。 */
-.rider-facts .rider-comparison { display: block; padding: 4px 0 3px; }
-.rider-meta { display: flex; align-items: center; gap: 2px 8px; flex-wrap: wrap; padding: 1px 0 6px; }
-.rider-meta .rider-name { color: var(--ink); }
-.rider-meta .rider-history { font-size: 11.5px; }
-.rider-measures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.rider-measure {
+/* 位置取りと騎手の実測を縦に比較。狭い画面でも2つの率を並べる。 */
+.rider-guide summary::-webkit-details-marker { display:none; }
+.rider-guide summary::after { content:"＋"; color:var(--accent); font-weight:800; }
+.rider-guide [open] summary::after { content:"−"; }
+.rider-key, .rider-muted { font-size:11px; }
+.rider-key { margin-left:auto; color:#0e5b45; }
+.rider-muted { color:var(--muted); font-weight:400; }
+.rider-compact { padding: 2px 0; line-height:1.35; }
+.rider-compact .rider-head { gap: 1px 5px; }
+.rider-compact .mark-btn { height:24px; width:24px; }
+.rider-facts .rider-comparison {
   display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: baseline;
-  gap: 0 7px;
-  background: #f3f5f6;
-  border-radius: 5px;
-  padding: 5px 8px;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  align-items: center;
+  gap: 5px;
+  min-height: 25px;
 }
-.rider-condition { grid-column: 1 / -1; font-weight: 600; }
-.rider-measure .rider-rate { font-size: 16px; line-height: 1.4; }
-.rider-applies, .rider-delta { white-space: nowrap; font-size: 11px; }
-.rider-measure[data-compared="true"] { color: #0e5b45; background: #e6f3ec; }
-.rider-delta { font-weight: 750; font-size: 12px; }
-.rider-counts { display: flex; gap: 2px 8px; flex-wrap: wrap; }
-.rider-counts span:last-child { margin-left: auto; }
-.rider-period { font-size: 11px; padding-bottom: 5px; }
-@media (max-width: 365px) {
-  .rider-meta { gap: 2px 5px; font-size: 11px; }
-  .rider-meta .rider-prefix { display: none; }
-  .rider-meta .rider-toggle::after { margin-left: 4px; margin-right: 2px; }
-  .rider-meta .rider-history { font-size: 10.5px; }
-  .rider-measure { padding: 4px 6px; column-gap: 4px; }
-  .rider-measure .rider-rate { font-size: 14px; }
-  .rider-delta { font-size: 11px; }
-  .rider-condition { font-size: 11px; }
+.rider-comparison .rider-name { color:var(--ink); font-size:12px; }
+.rider-suffix { color:var(--muted); font-weight:400; }
+.rider-recent { display:none; }
+.rider-measures { display:flex; align-items:center; gap:4px; }
+.rider-measure {
+  display: inline-flex;
+  gap: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background:#f2f4f4;
+  color:var(--muted);
+  align-items:baseline;
+  font-variant-numeric:tabular-nums;
 }
-@media (min-width: 800px) {
-  .rider-measure { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .rider-measure .rider-rate { margin-left: auto; }
+.rider-condition { font-size:11px; white-space:nowrap; }
+.rider-measure .rider-rate { font-size:13px; font-weight:450; min-width:5ch; text-align:right; }
+.rider-measure[data-compared="true"] { color:#0e5b45; background:#e6f3ec; }
+.rider-measure[data-compared="true"] .rider-rate { font-weight:750; }
+.rider-comparison .rider-toggle { margin:0; font-size:11px; white-space:nowrap; }
+.rider-counts { display:flex; align-items:baseline; gap:1px 8px; flex-wrap:wrap; }
+.rider-title { color:var(--ink); }
+.rider-applies { margin-right:auto; }
+.rider-sample { min-width:9ch; text-align:right; }
+.rider-sample, .rider-average, .rider-delta { white-space:nowrap; }
+.rider-delta { color: #0e5b45; }
+.rider-facts .rider-period { font-size:11px; padding-bottom:5px; }
+@media (max-width: 539px) {
+  .rider-counts { display:grid; grid-template-columns: minmax(0, 1fr) auto auto; gap:2px 6px; }
+  .rider-average { grid-column:1 / 3; }
+  .rider-delta { text-align:right; }
+  .rider-counts + .rider-counts { border-top:1px solid var(--line); }
+}
+@media (max-width: 380px) {
+  .rider-comparison .rider-toggle span { display:none; }
+  .rider-comparison .rider-toggle::after { margin-inline: 2px; }
+  .rider-suffix { display:none; }
+  .rider-measure { padding-inline:4px; gap:2px; }
+  .rider-compact .rider-position { font-size:11px; }
+}
+@media (max-width: 332px) {
+  #panelPace .content-box { padding-inline:6px; }
+  .rider-guide { padding:2px 4px; }
+  .rider-guide summary, .rider-key, .rider-muted { font-size:10.5px; gap:3px; }
+  .rider-facts .rider-comparison { gap:3px; }
+  .rider-comparison .rider-name { font-size:11px; }
+  .rider-compact .rider-head { gap:1px 3px; }
+  .rider-compact .rider-head strong { font-size:12px; }
+  .rider-counts { font-size:11px; }
+  .rider-measure { padding-inline:3px; }
+  .rider-measure .rider-rate { font-size:12px; }
+}
+@media (max-width: 316px) {
+  #raceTabs { flex-wrap:wrap; }
+  #raceTabs .tab { flex-basis:25%; height:32px; padding-inline:1px; }
+  .rider-compact { padding-block:1px; }
+  #panelPace .content-box { padding-inline:4px; }
+  .rider-measure { padding-inline:2px; }
+  .rider-measures { gap:2px; }
+  .rider-measure .rider-rate { min-width:4.4ch; }
+  .rider-facts .rider-comparison { gap:1px; }
+  .rider-compact .rider-position { font-size:10.5px; }
+}
+@media (max-width: 1097px) and (max-height: 820px) {
+  .rider-compact { padding-block:0; }
+  .rider-guide { padding-block:2px; }
+  .rider-facts .rider-comparison { min-height:24px; }
+}
+/* 縦が短い画面では印を2行の左に置き、タップ領域を保つ。 */
+@media (min-width: 280px) and (max-width: 539px) and (max-height: 745px) {
+  .rider-compact { position:relative; padding:0 0 0 27px; line-height:1.3; }
+  .rider-compact .mark-btn { position:absolute; left:0; top:8px; }
+  .rider-compact .rider-head strong { font-size:min(13px,4vw); }
+  .rider-comparison .rider-toggle span { display:none; }
+  .rider-compact .rider-suffix { display:none; }
+  .rider-compact .rider-facts > div { margin-left:-27px; }
+}
+@media (min-width: 280px) and (max-width: 539px) and (max-height: 615px) {
+  .rider-compact .rider-head strong { font-size:min(12px,4vw); line-height:1.25; }
+  .rider-compact .rider-position { line-height:1.2; }
+  .rider-facts .rider-comparison { min-height:20px; }
+  .rider-compact .mark-btn { top:5px; }
+}
+@media (max-width: 279px) {
+  .rider-facts .rider-comparison { display:flex; flex-wrap:wrap; }
+  .rider-measures { flex-wrap:wrap; }
+}
+@media (min-width: 540px) {
+  .rider-meta { display:flex; align-items:center; gap:3px 10px; flex-wrap:wrap; }
+  .rider-recent { display:inline; }
+  .rider-history { display:none; }
+  .rider-facts .rider-comparison { gap:12px; }
+  .rider-measures, .rider-measure { gap:7px; }
+  .rider-measure { padding:2px 8px; }
+}
+@media (min-width: 784px) and (max-width: 980px), (min-width: 1098px) {
+  .rider-compact { display:grid; grid-template-columns:minmax(240px, 1fr) minmax(0,1.8fr); align-items:start; gap:18px; padding:6px 0; }
+  .rider-compact .rider-head { min-height:25px; }
+  .rider-compact .rider-name { font-size:13px; }
+  .rider-recent { font-size:11px; }
 }

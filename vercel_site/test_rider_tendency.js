@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict");
 const source = require("node:fs").readFileSync(__dirname + "/public/app.js", "utf8");
-const {riderTendency: parse, riderPosition: position, riderDifference, addRiderGuide} = require("node:vm").runInNewContext(
+const {riderTendency: parse, riderPosition: position, riderDifference, addRiderGuide, addRiderComparison} = require("node:vm").runInNewContext(
   source.slice(source.indexOf("function riderTendency("),source.indexOf("function renderRiderTendencies(")) +
-  "\n({riderTendency,riderPosition,riderDifference,addRiderGuide})"
+  "\n({riderTendency,riderPosition,riderDifference,addRiderGuide,addRiderComparison})"
 );
 const note = "先行傾向　笹川翼｜前寄り｜3番手以内71.6%（131/183走）｜平均61.4%｜先頭36.6%｜前走1〜2番手｜2026.07.06〜2027.01.01";
 const actual = parse(note);
@@ -39,6 +39,7 @@ assert.equal(position("が先頭候補。",horses),"先頭候補");
 assert.equal(position("は⑫アタゴテンジンの内で並走する候補。",horses),"⑫の内で並走");
 assert.equal(position("は外枠側から③プレストヴィーナスの外に並びかける候補。",horses),"③の外に並ぶ");
 assert.equal(position("は③プレストヴィーナスの外から、一歩控えて追走する想定。",horses),"③の外で控える");
+assert.equal(position("は③プレストヴィーナスの内で控えて追走する想定。",horses),"③の内で控える");
 assert.equal(position("序盤の通過順がなく、位置取りは保留。",horses),"位置取り保留");
 
 // 同じ騎手でも、逃げ好走馬と前走先行馬で母集団を共有しない。
@@ -98,3 +99,27 @@ assert.match(guideText(pair),/6→3→6」.*6番手/);
 assert.match(guideText(atCorner),/前走の最初のコーナーで3番手以内.+次走も最初のコーナーで3番手以内/);
 assert.match(guideText(atCorner),/向正面で逃げ.+3角で先行/);
 assert.match(guideText(atCorner),/馬の序盤.+最初の通過順位/);
+assert.match(guideText(pair),/緑の太字.+灰色は参考/);
+
+// 率は両方とも常時表示し、判定条件、母数、平均との差は詳細に残す。
+function renderComparison(rider) {
+  function node(cls="", value="") {
+    return { cls, children:[], dataset:{}, setAttribute(k,v){ this[k]=v; },
+      get textContent(){return value+this.children.map(c=>c.textContent).join("");} };
+  }
+  const summary=node(), details=node();
+  addRiderComparison(summary, details, rider, ["","6・1・3"], (parent,_tag,cls,text)=>{
+    const child=node(cls,text);
+    parent.children.push(child);
+    return child;
+  });
+  return { summary, details };
+}
+const compact=renderComparison(pair);
+assert.match(compact.summary.textContent,/逃げ40.0%先行60.0%/);
+assert.doesNotMatch(compact.summary.textContent,/pt|南関平均|走中/);
+assert.match(compact.summary["aria-label"],/逃げ率 40.0% 該当.+先行率 60.0% 対象外/);
+assert.match(compact.details.textContent,/馬の序盤 6・1・3番手.*逃げ好走馬の逃げ率該当8\/20走南関平均 35.0%\+5.0pt/);
+assert.match(compact.details.textContent,/前走先行馬の先行率対象外60\/100走南関平均 55.0%集計期間/);
+assert.match(renderComparison(noRecord).details.textContent,/不明騎乗なし/);
+assert.match(renderComparison(parse(conditioned.replace("8/20","4/10"))).details.textContent,/参考4\/10走/);
