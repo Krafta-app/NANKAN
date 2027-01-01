@@ -84,7 +84,8 @@
       11,
       12
     ],
-    "completed_at": "2027-01-01T02:23:17.958005+09:00",
-    "backend": "supabase"
+    "completed_at": "2027-01-01T18:10:19.428300+09:00",
+    "backend": "supabase",
+    "score_policy": "v20270102_field_rider_shortlist"
   }
 }
