@@ -84,8 +84,8 @@
       11,
       12
     ],
-    "completed_at": "2027-01-01T18:10:19.428300+09:00",
+    "completed_at": "2027-01-01T22:17:33.860626+09:00",
     "backend": "supabase",
-    "score_policy": "v20270102_field_rider_shortlist"
+    "score_policy": "v20270102_kawasaki_sab"
   }
 }
