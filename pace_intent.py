@@ -1,6 +1,6 @@
 """序盤の役割推定。過去走の位置は最初に記録されたコーナーを使う。"""
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -9,15 +9,29 @@ from statistics import median
 
 
 def first(pas):
-    s = str(pas or '').split('-')[0]
-    return int(s) if s.isdigit() else 0
+    s = str(pas or '').split('-')[0].strip()
+    return int(s) if s.isdecimal() else 0
+
+
+class _RiderTable(dict):
+    """通常の騎手別集計に、実際の集計期間を添える。"""
+
+    def __init__(self, values, start, end):
+        super().__init__(values)
+        self.period = f'{start:%Y.%m.%d}〜{end:%Y.%m.%d}'
+
+
+def profiles(day):
+    import nar_history as n
+    return _profiles(n.get_history(), day)
 
 
 @lru_cache(maxsize=3)
-def profiles(day):
+def _profiles(history, day):
     import nar_history as n
-    model = n.ConnectionModel(n.get_history(), day, window_days=180)
+    model = n.ConnectionModel(history, day, window_days=180)
     table = {}
+    start = end = None
     for run in model.rows:
         pos = first(run.pas)
         if not pos or not run.jockey:
@@ -26,41 +40,66 @@ def profiles(day):
         last = first(prev[0].pas) if prev else 0
         if not last:
             continue
-        counts = table.setdefault(run.jockey, [[0,0,0], [0,0,0]])[int(last <= 2)]
+        start = min(start or run.day, run.day)
+        end = max(end or run.day, run.day)
+        counts = table.setdefault(run.jockey, [[0, 0, 0], [0, 0, 0]])[int(last <= 2)]
         counts[0] += 1
         counts[1] += pos == 1
         counts[2] += pos >= 4
     snapshot = Path(__file__).with_name('pace_riders.json')
-    if snapshot.exists() and sum(sum(c[0] for c in v) for v in table.values()) < 3000:
+    if snapshot.exists() and sum(c[0] for v in table.values() for c in v) < 3000:
         saved = json.loads(snapshot.read_text(encoding='utf8'))
-        if 0 <= (day - date.fromisoformat(saved['as_of'])).days <= 60:
+        as_of = date.fromisoformat(saved['as_of'])
+        if 0 <= (day - as_of).days <= 60:
             table = saved['table']
-    totals = [list(map(sum, zip(*(v[i] for v in table.values())))) for i in range(2)]
-    return table, totals
+            # 保存版も作成日の前日まで。開催日からの180日と誤認させない。
+            start, end = as_of - timedelta(days=180), as_of - timedelta(days=1)
+    totals = [[sum(v[i][j] for v in table.values()) for j in range(3)] for i in range(2)]
+    return _RiderTable(table, start or model.season_from, end or day - timedelta(days=1)), totals
+
+
+def rider_label(rides, front_delta):
+    """実測率はそのまま表示し、判定だけは同条件平均35走分で平滑化する。"""
+    if rides < 12:
+        return '保留'
+    if rides < 30:
+        return '参考'
+    return '前寄り' if front_delta >= .05 else '控え寄り' if front_delta <= -.05 else '平均並み'
 
 
 def apply_rider_profiles(horses, day):
     import nar_history as n
     table, totals = profiles(day)
-    pool = Counter({k: v[0][0]+v[1][0] for k,v in table.items()})
+    period = getattr(table, 'period', f'{day-timedelta(days=180):%Y.%m.%d}〜{day-timedelta(days=1):%Y.%m.%d}')
+    pool = Counter({k: v[0][0] + v[1][0] for k, v in table.items()})
     for h in horses.values():
         h.pop('early_rider', None)
         h.pop('early_rider_rates', None)
-        last = first(((h.get('hist') or [{}])[0] or {}).get('pas'))
-        key = n._resolve_short_name(h.get('jockey') or '', pool)
+        previous = (h.get('hist') or [None])[0]
+        last = first(previous.get('pas')) if isinstance(previous, dict) else 0
+        name = h.get('jockey') or ''
+        title = f"先行傾向　{name or '騎手未定'}｜"
+        key = n._resolve_short_name(name, pool)
         if not last or key not in table:
+            h['rider_trend'] = title + ('保留｜前走の位置不明' if not last else '保留｜記録なし')
             continue
         i = int(last <= 2)
+        kind = '前走1〜2番手' if i else '前走3番手以下'
         rides, leads, held = table[key][i]
-        if rides < 12:
-            continue
         total, base, back = totals[i]
-        h['early_rider_rates'] = ((leads - rides*base/total)/(rides+35),
-                                  (rides*back/total - held)/(rides+35))
-        delta = ((leads - rides*base/total) - .35*(held - rides*back/total))/(rides+35)
-        kind = '前走2番手以内' if i else '前走3番手以下'
-        note = f"{h['jockey']}騎手（南関・{kind}の馬で{rides}走中、先頭{leads}回、4番手以下{held}回）"
-        h['early_rider'] = max(-.65,min(.65,delta*5)), note
+        if rides < 12 or not total:
+            h['rider_trend'] = title + f'保留｜{kind}で{rides}走のみ'
+            continue
+        lead_delta = (leads - rides * base / total) / (rides + 35)
+        front_delta = (rides * back / total - held) / (rides + 35)
+        h['early_rider_rates'] = lead_delta, front_delta
+        # 先行＝最初の記録地点で3番手以内。率の分母は今回と同じ前走位置区分の全騎乗。
+        front = rides - held
+        note = (f'{title}{rider_label(rides, front_delta)}｜3番手以内{front/rides:.1%}（{front}/{rides}走）'
+                f'｜平均{(total-back)/total:.1%}｜先頭{leads/rides:.1%}｜{kind}｜{period}')
+        h['rider_trend'] = note
+        delta = ((leads - rides * base / total) - .35 * (held - rides * back / total)) / (rides + 35)
+        h['early_rider'] = max(-.65, min(.65, delta * 5)), note
 
 
 def intent(comment):

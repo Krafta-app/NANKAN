@@ -202,6 +202,8 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
     data=nankan_review.index(history)
     estimates=nankan_review.predict(data,x,features(x),infer)
     z=pace_value(pace,moves,model)
+    import nankan_form
+    form={} if mixed else nankan_form.predict(history, day, course, distance, horses)
     challenger=nankan_review.lead_pair(new,model,estimates)[1]
     confidence=nankan_review.confidence(new,band,z,estimates)
     if course!='大井':
@@ -212,6 +214,7 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
         h['race_outlook']=confidence
         h['tactic_challenger']=challenger
         if not mixed:
+            h['form_estimate']=form.get(u)
             h['review_d']=(distance,x['h'][u]['prior'],estimates['placed'][u],
                            estimates['h'].get(u,[0]*4)[3])
         h['tactic_rank']=new.index(u)+1 if u in new else 99

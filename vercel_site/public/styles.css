@@ -2080,3 +2080,36 @@ textarea {
 .withdrawal-note strong { display: block; white-space: pre-line; font-size: 15px; }
 .pace-runner.withdrawn { opacity: .5; text-decoration: line-through 2px; }
 .outlook-guide[hidden] { display: none; }
+
+/* 最初の通過点。騎手と馬の実績を別々に読む。 */
+.rider-guide, .rider-row { white-space: normal; line-height: 1.5; overflow-wrap: anywhere; }
+.rider-guide { font-size: 12px; color: var(--muted); background: #f2f6f4; border-radius: 5px; padding: 8px 10px; margin: 6px 0; }
+.rider-guide summary { margin-top: 3px; cursor: pointer; color: var(--green); font-weight: 700; }
+.rider-guide p { margin: 5px 0 0; }
+.rider-row { border-bottom: 1px solid var(--line); padding: 9px 0 7px; }
+.rider-head, .rider-stats, .rider-facts summary { display: flex; align-items: center; gap: 3px 7px; flex-wrap: wrap; }
+.rider-head strong { font-size: 14px; }
+.rider-position { margin-left: auto; color: var(--accent); font-size: 12px; font-weight: 700; }
+.rider-head .mark-btn { width: 25px; height: 25px; }
+.rider-head .mark-btn:empty::before { content: "+"; color: var(--muted); }
+.rider-stats { margin: 5px 0 0; font-size: 12px; }
+.rider-badge { background: #eef1f2; border-radius: 4px; color: #43545c; padding: 2px 6px; font-size: 11px; }
+.rider-badge[data-level="前寄り"] { background: var(--green-2); color: var(--green); }
+.rider-badge[data-level="控え寄り"] { background: #e7effa; color: #304f7b; }
+.rider-badge[data-level="参考"] { background: #fcf4df; color: #704a00; }
+.rider-mean { color: var(--muted); }
+.rider-rate, .rider-mean { white-space: nowrap; }
+.rider-facts { font-size: 12px; color: var(--muted); }
+.rider-facts summary { min-height: 29px; cursor: pointer; list-style: none; }
+.rider-facts summary::-webkit-details-marker { display: none; }
+.rider-facts summary b { color: var(--ink); }
+.rider-toggle { margin-left: auto; font-weight: 700; color: var(--green); }
+.rider-toggle::after { content: ""; display:inline-block; width: 6px; height: 6px; margin: 0 4px 3px 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.rider-facts[open] .rider-toggle::after { transform: rotate(225deg); margin-bottom: 0; }
+.rider-facts div { padding: 2px 8px; background: #f5f7f6; }
+.rider-facts .rider-explanation { font-weight: 650; color: var(--ink); }
+@media (max-width: 365px) {
+  .rider-stats { gap: 3px 5px; font-size: 11px; }
+  .rider-head strong { font-size: 13px; }
+  .rider-badge { padding: 1px 4px; }
+}

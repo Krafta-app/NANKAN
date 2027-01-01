@@ -29,6 +29,7 @@ from race_confidence import coverage, race_cautions
 import exchange_race
 import field_review
 import kawasaki_grades
+import nankan_form
 
 try:
     # NAR公式の月次レースCSVから作る実績データベース。
@@ -2954,7 +2955,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20270102_kawasaki_sab"
+SCORE_POLICY_VERSION = "v20270102_form_rider"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -7520,6 +7521,7 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
             sc.pop("no_anchor", None)
             sc.pop("expanded_e", None)
             sc.pop("kawasaki_note", None)
+            sc.pop("form_note", None)
     if specialized is None:
         specialized = os.getenv("NANKAN_SPECIAL_GRADES", "1").lower() not in ("0", "false")
     if adaptive is None:
@@ -7562,6 +7564,7 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
         result = nankan_tactics.review(before_week or result, result, horses, rows, names, totals)
         if place == "川崎":
             result = kawasaki_grades.apply(result, horses, rows, names, totals, locks)
+        result = nankan_form.adjust(result, horses, rows, names, totals, locks)
     return result
 
 
@@ -9729,8 +9732,14 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
         runs = [h for h in (horse.get("hist") or [])[:5] if isinstance(h, dict)]
         corners = [(h, str(h.get("pas") or "").split("-")[0]) for h in runs]
         corners = [(h, int(pos)) for h, pos in corners if pos.isdigit() and int(pos) > 0]
+        trend = horse.get("rider_trend")
+        if not trend:
+            name = horse.get("jockey") or "騎手未定"
+            reason = "集計なし" if corners else "前走の位置不明"
+            trend = f"先行傾向　{name}｜保留｜{reason}"
+        trend_line = f"\n[[SMALL]]{trend}[[/SMALL]]"
         if not corners:
-            lines.append(f"{label}　序盤の通過順がなく、位置取りは保留。")
+            lines.append(f"{label}　序盤の通過順がなく、位置取りは保留。" + trend_line)
             continue
 
         pattern = (patterns or {}).get(horse.get("uma_id")) or {}
@@ -9765,28 +9774,23 @@ def _pace_position_lines(predictions, horses, patterns, field_size):
             else:
                 sentence = f"{label}は{anchor}の後ろで運ぶ想定。"
 
-        facts = [f"直近の通過順がある{len(corners)}走の最初の位置は"
-                 + "・".join(str(pos) for _, pos in corners) + "番手"]
+        facts = ["馬の序盤　" + "・".join(str(pos) for _, pos in corners) + "番手"]
         facts.extend(p.get("corner_notes", ()))
-        if p.get("rider_note"):
-            facts.append(p["rider_note"])
         if p.get("central_adjustment", 0) > 0:
             facts.append("中央所属のため交流戦でやや前に補正")
         placed = next(((pos, h["rank"]) for h, pos in corners
                        if str(h.get("rank", "")).isdigit() and 1 <= int(h["rank"]) <= 3), None)
         if placed:
-            facts.append(f"{placed[0]}番手から{placed[1]}着の実績")
+            facts.append(f"{placed[0]}番手→{placed[1]}着")
         for dim in (_est_pos_position_dim(ep), _gate_pattern_dim(field_size, number)):
             if dim and pattern.get(dim):
                 facts.append(f"登録メモは{dim}{pattern[dim]}")
         if switched:
-            switch = f"{last}から{rider}へ"
+            switch = f"{last}→{rider}"
             if same:
-                switch += "（この馬との近走は序盤" + "・".join(map(str, same)) + "番手）"
-            else:
-                switch += "（近5走に今回騎手の通過順なし）"
+                switch = f"{last}から{rider}へ（この馬との近走は序盤" + "・".join(map(str, same)) + "番手）"
             facts.append(switch)
-        lines.append(sentence + "\n[[SMALL]]　" + "／".join(facts) + "。[[/SMALL]]")
+        lines.append(sentence + trend_line + "\n[[SMALL]]" + "／".join(facts) + "[[/SMALL]]")
         previous = p
     return lines
 
@@ -9808,7 +9812,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     for horse in horses_data.values():
         horse.pop("oi_h2h_protected", None)
         horse.pop("oi_front_rank", None)
-        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger"):
+        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate"):
             horse.pop(key,None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}

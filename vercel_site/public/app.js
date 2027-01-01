@@ -911,6 +911,132 @@ function syncWithdrawalNotice() {
   panel.prepend(note);
 }
 
+// 各予想に保存された数字だけを使う。旧版は当時の4番手以下の回数から先行率を復元する。
+function riderTendency(text) {
+  const line = text.trim();
+  if (line.startsWith("先行傾向　")) {
+    const data = line.slice("先行傾向　".length).split("｜");
+    const [name, label, outcome, mean, lead, group, period] = data;
+    if (!name) return null;
+    if (label === "保留" && outcome && data.length === 3) return {name, label, reason: outcome};
+    const rate = outcome?.match(/^3番手以内([\d.]+%)（(\d+)\/(\d+)走）$/);
+    const avg = mean?.match(/^平均([\d.]+%)$/);
+    const percentage = value => /^(?:100(?:\.0)?|\d{1,2}(?:\.\d)?)%$/.test(value);
+    if (data.length !== 7 || !["前寄り","平均並み","控え寄り","参考"].includes(label)
+        || !rate || !avg || !percentage(rate[1]) || !percentage(avg[1])
+        || !lead?.startsWith("先頭") || !percentage(lead.slice(2)) || !group || !period
+        || +rate[3] < 1 || +rate[2] > +rate[3]) return null;
+    return {name, label, pct: rate[1], front: +rate[2], n: +rate[3], average: avg[1], lead, group, period};
+  }
+  const saved = line.match(/(?:^|／)([^／]+?)騎手（南関・(前走[23]番手(?:以内|以下))の馬で(\d+)走中、先頭(\d+)回、4番手以下(\d+)回）/);
+  if (!saved) return null;
+  const [, name, group, rides, leads, held] = saved;
+  const n = +rides, front = n - Number(held);
+  if (!n || +leads > front) return null;
+  const percentage = count => (100 * count / n).toFixed(1) + "%";
+  return {name, group, n, front, pct: percentage(front), lead: "先頭" + percentage(+leads), legacy: saved[0]};
+}
+
+function riderPosition(sentence, horses) {
+  // 短い見出しにしても、乗り替わり・枠順などの全文は詳細に残す。
+  return sentence.replace(/[①-⑳][^ぁ-ん①-⑳、。 ]*/g, (part) => {
+    const name = horses[part.charCodeAt(0) - 0x245f]?.name;
+    return name && part.startsWith(part[0] + name) ? part[0] + part.slice(1 + name.length) : part;
+  }).replace(/^[はが]/,"").replace(/。$/, "")
+    .replace("外枠側から","").replace("の外から、一歩控えて追走する想定","の外で控える")
+    .replace("を先に行かせ、内の番手を狙う想定","の内から番手へ")
+    .replace("より内から発走。包まれるなら位置を下げる可能性","の内枠、包まれ注意")
+    .replace("序盤の通過順がなく、位置取りは保留","位置取り保留")
+    .replace("先頭に立つ可能性","先頭の可能性")
+    .replace(/(?:する候補|候補|する想定|想定)$/,"")
+    .replace(/^先頭$/,"先頭候補");
+}
+
+function renderRiderTendencies(pre, horses) {
+  const add = (root, tag, cls, text) => {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = text || "";
+    root.appendChild(node);
+    return node;
+  };
+  let guide;
+  const heading = "◆最初のコーナーまでの位置取り";
+  for (const note of pre.querySelectorAll(".pace-stable-note")) {
+    const line = note.textContent.trim();
+    const current = line.startsWith("先行傾向　");
+    if (!current && !line.startsWith("直近の通過順がある")) continue;
+    const rider = riderTendency(line);
+    const sentenceNode = note.previousSibling;
+    const mark = sentenceNode?.previousSibling;
+    if (!rider || !mark?.classList?.contains("mark-btn") || sentenceNode.nodeType !== Node.TEXT_NODE) continue;
+    const sentence = sentenceNode.textContent.trim();
+    const number = mark.dataset.uma;
+    const title = String.fromCharCode(0x245f + Number(number)) + (horses[number]?.name || "");
+    if (!sentence.startsWith(title) || !horses[number]?.name || sentence.includes("\n")) continue;
+    const next = note.nextElementSibling;
+    const facts = current && next?.classList.contains("pace-stable-note") &&
+      next.textContent.trim().startsWith("馬の序盤　") && !note.nextSibling.textContent.trim() ? next : null;
+    const raw = current ? (facts?.textContent.trim() || "") : line.replace(rider.legacy, "");
+    const history = raw.match(/^(?:馬の序盤　|直近の通過順がある\d+走の最初の位置は)([\d・]+)番手/);
+    if ((raw || (current && !rider.reason)) && !history) continue;
+    if (!guide) {
+      const header = [...pre.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.includes(heading));
+      if (!header) return;
+      guide = document.createElement("div");
+      guide.className = "rider-guide";
+      header.after(guide);
+      add(guide, "div", "", "先行率は最初の通過点で3番手以内だった割合。" +
+        (current ? "馬の前走位置ごとに南関平均と比較。" : "") + "馬の序盤は左が最新です。");
+      if (current) {
+        const help = add(guide, "details", "");
+        add(help, "summary", "", "騎手の先行傾向と平均の見方");
+        add(help, "p", "", "馬の前走の位置を「1〜2番手」と「3番手以下」に分け、同じ組の南関全騎手と比べます。判定には平均35走分を加え、平均との差が5ポイント以上なら前寄り、−5ポイント以下なら控え寄り。表示の先行率は実測値です。12〜29走は参考、12走未満は保留です。");
+      }
+    }
+    const row = document.createElement("div");
+    row.className = "rider-row";
+    mark.before(row);
+    const head = add(row, "div", "rider-head");
+    mark.setAttribute("aria-label", title + "の印を設定");
+    head.appendChild(mark);
+    add(head, "strong", "", title);
+    add(head, "span", "rider-position", riderPosition(sentence.slice(title.length).trim(), horses));
+    const stats = add(row, "div", "rider-stats");
+    add(stats, "span", "rider-name", rider.name === "騎手未定" ? rider.name : rider.name + "騎手");
+    if (rider.label) {
+      const badge = add(stats, "b", "rider-badge", rider.label);
+      badge.dataset.level = rider.label;
+    }
+    if (rider.reason) {
+      add(stats, "span", "rider-mean", rider.reason);
+    } else {
+      add(stats, "strong", "rider-rate", "先行率 " + rider.pct);
+      add(stats, "span", "rider-mean", rider.average ? "平均 " + rider.average : rider.group);
+    }
+    const details = add(row, "details", "rider-facts");
+    const summary = add(details, "summary", "");
+    add(summary, "span", "", "馬の序盤");
+    add(summary, "b", "", history ? history[1] + "番手" : "記録なし");
+    add(summary, "span", "rider-toggle", "根拠");
+    if (!rider.reason) {
+      add(details, "div", "", "南関・" + rider.group + "の馬で" + rider.n + "走中" + rider.front + "回が3番手以内。" + rider.lead + "。");
+      if (rider.period) add(details, "div", "rider-period", "集計期間　" + rider.period);
+    }
+    add(details, "div", "rider-explanation", sentence);
+    for (const fact of raw.slice(history?.[0].length || 0).replace(/。$/, "").split("／")) {
+      if (fact.trim()) add(details, "div", "", fact.trim());
+    }
+    sentenceNode.remove();
+    if (facts) {
+      note.nextSibling.remove();
+      facts.remove();
+    }
+    note.remove();
+    if (row.nextSibling?.nodeType === Node.TEXT_NODE) row.nextSibling.textContent = row.nextSibling.textContent.replace(/^\n/,"");
+  }
+}
+
 function renderPace() {
   const panel = els.panelPace;
   renderSection(panel, state.parsed?.paceEl, "展開");
@@ -930,6 +1056,7 @@ function renderPace() {
     }
   }
   syncWithdrawalNotice();
+  renderRiderTendencies(pre, state.parsed.umaMap || {});
   const relations = savedPaceRelations(state.parsed.paceEl.textContent, state.parsed.umaMap || {});
   if (!relations) return;
   // 既存の印ボタンと談話を保持したまま、旧隊列の直前に読み方を挿入する。
