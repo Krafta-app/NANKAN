@@ -271,6 +271,57 @@ def rerank(course, order, horses, base, review, predicted):
     return [next(ranked) if u in movable else u for u in sequence]
 
 
+def refine_leader(order, sequence, horses, base, review, predicted):
+    """前3頭の顔ぶれと4番手以降を固定し、先頭だけを再検討する。"""
+    from kawasaki_lead import _recent
+
+    if (len(sequence) < 3 or not base or not review or not predicted
+            or len(order) != len(sequence) or set(order) != set(sequence)
+            or len(set(sequence)) != len(sequence)):
+        return sequence
+    front = sequence[:3]
+    if any(u not in horses or not str(u).isdecimal() or horses[u].get('scratched') for u in sequence):
+        return sequence
+
+    def available(u):
+        return u in predicted and u in base['h'] and u in review['h']
+
+    def promote(u):
+        return [u] + [v for v in front if v != u] + sequence[3:]
+
+    current, original = front[0], order[0]
+    if not available(current) or sum(available(u) for u in order) < max(4, .55 * len(order)):
+        return sequence
+    recent = _recent(horses[current])
+    if original != current and original in front and available(original):
+        # 先頭候補の外で並走しそうな2番手を、先頭に繰り上げすぎない。
+        outside = current == order[1] and int(current) > int(original)
+        prior = _recent(horses[original])
+        # 近走の逃げ回数は既に序盤モデルに含まれる。基礎予測と割れたら慎重に扱う。
+        frequent = len(recent) == len(prior) == 3 and recent.count(1) > prior.count(1)
+        if outside or frequent:
+            return promote(original)
+
+    # 一度も逃げていないという判断には直近3走の全ての記録が必要。
+    if len(recent) != 3 or 1 in recent:
+        return sequence
+    challengers = [u for u in front[1:] if available(u)]
+    if not challengers:
+        return sequence
+
+    def leader(u):
+        return .7 * review['h'][u][0] + .3 * base['h'][u][0]
+
+    def forward(u):
+        return .65 * predicted[u][5] + .35 * predicted[u][1]
+
+    best = max(challengers, key=leader)
+    if (leader(best) - leader(current) > .05 and forward(best) >= forward(current)
+            and len(_recent(horses[best])) >= 2):
+        return promote(best)
+    return sequence
+
+
 def apply(history, day, course, dist, horses, order, model, estimates):
     if not history or not getattr(history,'runs',None) or not model or not estimates:
         return order
@@ -279,7 +330,9 @@ def apply(history, day, course, dist, horses, order, model, estimates):
     rows = features(index,day_id,course,dist,horses)
     if not rows:
         return order
-    selected = rerank(course,order,horses,model,estimates,predict(rows))
+    predicted = predict(rows)
+    initial = rerank(course,order,horses,model,estimates,predicted)
+    selected = refine_leader(order, initial, horses, model, estimates, predicted)
     size = max(map(int,horses))
     for u,row in rows.items():
         horses[u]['sequence_note'] = explain(index,day_id,course,dist,int(u),size,row)

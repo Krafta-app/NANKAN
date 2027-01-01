@@ -181,6 +181,37 @@ def decide(grade, h, sc, size, gap, form, past):
     return grade,''
 
 
+def _weak_d(horse, score, points, size, past):
+    """通常戦のDのみ。多頭数で速度と隊列がともに下位、近走も低迷した馬を絞る。"""
+    rank = _num(horse.get('tactic_rank'))
+    speed = _num(score.get('common_speed_rank'))
+    rider = score.get('jockey_p_base')
+    if (size < 12 or not 0 <= points <= 30 or not size / 2 < speed <= size
+            or not 2 * size / 3 < rank <= size or not isinstance(rider, (float, int))
+            or not 0 <= rider <= 5 or not 1 <= _num(score.get('days_since_start')) <= 90
+            or _num(score.get('score_pace')) > 0 or score.get('kawasaki_note')):
+        return ''
+    # 通過順が欠けた走は後方扱いしない。着順が判明している近5走に4着以内があれば保護。
+    runs = (horse.get('hist') or [])[:5]
+    if len(past) < 3 or len(runs) < 3 or min(r[2] for r in past) < 5:
+        return ''
+    for i, run in enumerate(runs):
+        if not isinstance(run, dict) or 1 <= _num(run.get('rank')) <= 4:
+            return ''
+        if i < 3:
+            pos = _num(str(run.get('pas') or '').split('-')[0])
+            field = _num(run.get('field_size'))
+            if not (4 <= pos <= field <= 18 and 5 <= _num(run.get('rank')) <= field):
+                return ''
+    x, q, t = horse.get('form_estimate'), horse['review_d'][3], horse.get('tactic_place')
+    # 回帰出力が負でも、他の予測値を打ち消す材料にはしない。
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) and v <= .08 for v in (x, q, t)):
+        return ''
+    if not 0 <= x or .7 * x + .3 * (.65 * max(0., q) + .35 * max(0., t)) > .035:
+        return ''
+    return f'近3走とも5着以下・序盤4番手以下。速度{speed}位、想定{rank}番手で近走・相手・展開の予測も低め'
+
+
 def adjust(grades,horses,scores,names,totals,locks):
     active=[u for u,h in horses.items() if not h.get('scratched') and names[u] in grades]
     size=len(active)
@@ -196,6 +227,10 @@ def adjust(grades,horses,scores,names,totals,locks):
     for u,(value,points,past) in rows.items():
         name=names[u]
         grade,note=decide(grades[name],horses[u],scores[u],size,points-pm,value-fm,past)
+        if grades[name] == grade == 'D' and not note:
+            note = _weak_d(horses[u], scores[u], points, size, past)
+            if note:
+                grade = 'E'
         if note:
             result[name]=grade
             reasons[name]=(u,note)
