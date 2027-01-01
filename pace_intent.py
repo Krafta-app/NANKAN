@@ -58,48 +58,31 @@ def _profiles(history, day):
     return _RiderTable(table, start or model.season_from, end or day - timedelta(days=1)), totals
 
 
-def rider_label(rides, front_delta):
-    """実測率はそのまま表示し、判定だけは同条件平均35走分で平滑化する。"""
-    if rides < 12:
-        return '保留'
-    if rides < 30:
-        return '参考'
-    return '前寄り' if front_delta >= .05 else '控え寄り' if front_delta <= -.05 else '平均並み'
-
-
 def apply_rider_profiles(horses, day):
     import nar_history as n
+    import rider_rates
+    rider_rates.attach(horses, day)
+    # 既存の隊列モデルは学習時と同じ前走2番手以内／3番手以下の特徴量を維持。
     table, totals = profiles(day)
-    period = getattr(table, 'period', f'{day-timedelta(days=180):%Y.%m.%d}〜{day-timedelta(days=1):%Y.%m.%d}')
     pool = Counter({k: v[0][0] + v[1][0] for k, v in table.items()})
     for h in horses.values():
         h.pop('early_rider', None)
         h.pop('early_rider_rates', None)
         previous = (h.get('hist') or [None])[0]
         last = first(previous.get('pas')) if isinstance(previous, dict) else 0
-        name = h.get('jockey') or ''
-        title = f"先行傾向　{name or '騎手未定'}｜"
-        key = n._resolve_short_name(name, pool)
+        key = n._resolve_short_name(h.get('jockey') or '', pool)
         if not last or key not in table:
-            h['rider_trend'] = title + ('保留｜前走の位置不明' if not last else '保留｜記録なし')
             continue
         i = int(last <= 2)
-        kind = '前走1〜2番手' if i else '前走3番手以下'
         rides, leads, held = table[key][i]
         total, base, back = totals[i]
         if rides < 12 or not total:
-            h['rider_trend'] = title + f'保留｜{kind}で{rides}走のみ'
             continue
         lead_delta = (leads - rides * base / total) / (rides + 35)
         front_delta = (rides * back / total - held) / (rides + 35)
         h['early_rider_rates'] = lead_delta, front_delta
-        # 先行＝最初の記録地点で3番手以内。率の分母は今回と同じ前走位置区分の全騎乗。
-        front = rides - held
-        note = (f'{title}{rider_label(rides, front_delta)}｜3番手以内{front/rides:.1%}（{front}/{rides}走）'
-                f'｜平均{(total-back)/total:.1%}｜先頭{leads/rides:.1%}｜{kind}｜{period}')
-        h['rider_trend'] = note
         delta = ((leads - rides * base / total) - .35 * (held - rides * back / total)) / (rides + 35)
-        h['early_rider'] = max(-.65, min(.65, delta * 5)), note
+        h['early_rider'] = max(-.65, min(.65, delta * 5)), h['rider_trend']
 
 
 def intent(comment):

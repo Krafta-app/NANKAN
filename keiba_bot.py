@@ -7522,6 +7522,7 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
             sc.pop("expanded_e", None)
             sc.pop("kawasaki_note", None)
             sc.pop("form_note", None)
+            sc.pop("sab_note", None)
     if specialized is None:
         specialized = os.getenv("NANKAN_SPECIAL_GRADES", "1").lower() not in ("0", "false")
     if adaptive is None:
@@ -7565,6 +7566,9 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
         if place == "川崎":
             result = kawasaki_grades.apply(result, horses, rows, names, totals, locks)
         result = nankan_form.adjust(result, horses, rows, names, totals, locks)
+        if place == "川崎":
+            import kawasaki_sab
+            result = kawasaki_sab.apply(result, horses, rows, names, totals, locks)
     return result
 
 
@@ -7657,6 +7661,10 @@ def _grade_summary(grades, horses, scores):
     notes = []
     for u in sorted(bands, key=int):
         grade = _grade_for_display_name(grades, horses[u]["name"])
+        if rows[u].get("sab_note"):
+            if grade != "S":  # Sの理由は「S判定根拠」で一度だけ表示
+                notes.append(f"[{u}] {rows[u]['sab_note']}")
+            continue
         if rows[u].get("kawasaki_note"):
             notes.append(f"[{u}] {rows[u]['kawasaki_note']}")
             continue
@@ -9812,7 +9820,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     for horse in horses_data.values():
         horse.pop("oi_h2h_protected", None)
         horse.pop("oi_front_rank", None)
-        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate"):
+        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate","rider_lead_note"):
             horse.pop(key,None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}
@@ -10480,6 +10488,11 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
                 else:
                     front_notes[0] = front_notes[0].replace(
                         f"番手候補は{horse_label(second)}。", f"番手候補は{horse_label(second)}（逃げ対抗）。")
+
+    if with_corners:
+        lead_note = horses_data[with_corners[0]["umaban"]].get("rider_lead_note")
+        if lead_note:
+            front_notes.insert(1, "\n" + lead_note)
 
     position_lines = _pace_position_lines(with_corners + [p for p in predictions if not p["has_corner_data"]], horses_data, horse_patterns, field_size_today)
 

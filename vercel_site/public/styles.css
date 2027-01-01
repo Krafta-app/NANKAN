@@ -2093,10 +2093,6 @@ textarea {
 .rider-head .mark-btn { width: 25px; height: 25px; }
 .rider-head .mark-btn:empty::before { content: "+"; color: var(--muted); }
 .rider-stats { margin: 5px 0 0; font-size: 12px; }
-.rider-badge { background: #eef1f2; border-radius: 4px; color: #43545c; padding: 2px 6px; font-size: 11px; }
-.rider-badge[data-level="前寄り"] { background: var(--green-2); color: var(--green); }
-.rider-badge[data-level="控え寄り"] { background: #e7effa; color: #304f7b; }
-.rider-badge[data-level="参考"] { background: #fcf4df; color: #704a00; }
 .rider-mean { color: var(--muted); }
 .rider-rate, .rider-mean { white-space: nowrap; }
 .rider-facts { font-size: 12px; color: var(--muted); }
@@ -2111,5 +2107,41 @@ textarea {
 @media (max-width: 365px) {
   .rider-stats { gap: 3px 5px; font-size: 11px; }
   .rider-head strong { font-size: 13px; }
-  .rider-badge { padding: 1px 4px; }
+}
+/* 騎手が同条件の馬で取った位置。展開予想と過去の実測値を分けて表示。 */
+.rider-facts .rider-comparison { display: block; padding: 4px 0 3px; }
+.rider-meta { display: flex; align-items: center; gap: 2px 8px; flex-wrap: wrap; padding: 1px 0 6px; }
+.rider-meta .rider-name { color: var(--ink); }
+.rider-meta .rider-history { font-size: 11.5px; }
+.rider-measures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.rider-measure {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 0 7px;
+  background: #f3f5f6;
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+.rider-condition { grid-column: 1 / -1; font-weight: 600; }
+.rider-measure .rider-rate { font-size: 16px; line-height: 1.4; }
+.rider-applies, .rider-delta { white-space: nowrap; font-size: 11px; }
+.rider-measure[data-compared="true"] { color: #0e5b45; background: #e6f3ec; }
+.rider-delta { font-weight: 750; font-size: 12px; }
+.rider-counts { display: flex; gap: 2px 8px; flex-wrap: wrap; }
+.rider-counts span:last-child { margin-left: auto; }
+.rider-period { font-size: 11px; padding-bottom: 5px; }
+@media (max-width: 365px) {
+  .rider-meta { gap: 2px 5px; font-size: 11px; }
+  .rider-meta .rider-prefix { display: none; }
+  .rider-meta .rider-toggle::after { margin-left: 4px; margin-right: 2px; }
+  .rider-meta .rider-history { font-size: 10.5px; }
+  .rider-measure { padding: 4px 6px; column-gap: 4px; }
+  .rider-measure .rider-rate { font-size: 14px; }
+  .rider-delta { font-size: 11px; }
+  .rider-condition { font-size: 11px; }
+}
+@media (min-width: 800px) {
+  .rider-measure { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rider-measure .rider-rate { margin-left: auto; }
 }

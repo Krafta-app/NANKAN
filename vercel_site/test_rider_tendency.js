@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict");
 const source = require("node:fs").readFileSync(__dirname + "/public/app.js", "utf8");
-const {riderTendency: parse, riderPosition: position} = require("node:vm").runInNewContext(
+const {riderTendency: parse, riderPosition: position, riderDifference} = require("node:vm").runInNewContext(
   source.slice(source.indexOf("function riderTendency("),source.indexOf("function renderRiderTendencies(")) +
-  "\n({riderTendency,riderPosition})"
+  "\n({riderTendency,riderPosition,riderDifference})"
 );
 const note = "先行傾向　笹川翼｜前寄り｜3番手以内71.6%（131/183走）｜平均61.4%｜先頭36.6%｜前走1〜2番手｜2026.07.06〜2027.01.01";
 const actual = parse(note);
@@ -37,6 +37,44 @@ assert.equal(parse(old.replace("183走", "0走")),null);
 const horses = {12:{name:"アタゴテンジン"}, 3:{name:"プレストヴィーナス"}};
 assert.equal(position("が先頭候補。",horses),"先頭候補");
 assert.equal(position("は⑫アタゴテンジンの内で並走する候補。",horses),"⑫の内で並走");
-assert.equal(position("は外枠側から③プレストヴィーナスの外に並びかける候補。",horses),"③の外に並びかける");
+assert.equal(position("は外枠側から③プレストヴィーナスの外に並びかける候補。",horses),"③の外に並ぶ");
 assert.equal(position("は③プレストヴィーナスの外から、一歩控えて追走する想定。",horses),"③の外で控える");
 assert.equal(position("序盤の通過順がなく、位置取りは保留。",horses),"位置取り保留");
+
+// 同じ騎手でも、逃げ好走馬と前走先行馬で母集団を共有しない。
+const conditioned = "先行傾向　笹川翼｜逃げ 40.0%（8/20走） 平均35.0% 該当｜先行 60.0%（60/100走） 平均55.0% 対象外｜2026.07.06〜2027.01.01";
+const pair = parse(conditioned);
+assert.equal(pair.name,"笹川翼");
+assert.equal(pair.period,"2026.07.06〜2027.01.01");
+assert.deepEqual(JSON.parse(JSON.stringify(pair.conditions)),[
+  {type:"逃げ",rate:"40.0%",count:20,successes:8,average:"35.0%",applies:"該当"},
+  {type:"先行",rate:"60.0%",count:100,successes:60,average:"55.0%",applies:"対象外"}
+]);
+assert.equal(parse(conditioned.replace("対象外","該当")).conditions[1].applies,"該当");
+const noRecord=parse(conditioned.replace("40.0%（8/20走） 平均35.0% 該当","—（0/0走） 平均— 不明"));
+assert.equal(noRecord.conditions[0].count,0);
+assert.equal(noRecord.conditions[0].applies,"不明");
+assert.equal(noRecord.conditions[0].rate,"—");
+assert.equal(noRecord.conditions[1].count,100);
+assert.equal(parse(conditioned.replace("40.0%（8/20走）","0.0%（0/20走）")).conditions[0].rate,"0.0%");
+assert.equal(parse(conditioned.replace("40.0%（8/20走）","100.0%（3/3走）")).conditions[0].rate,"100.0%");
+for (const bad of ["0.0%（0/0走）","—（0/10走）","40.0%（11/20走）","100.0%（11/10走）"]) {
+  assert.equal(parse(conditioned.replace("40.0%（8/20走）",bad)),null);
+}
+assert.equal(parse(conditioned.replace("｜先行 ", "｜逃げ ")),null);
+assert.equal(parse(conditioned.replace("55.0%", "105.0%")),null);
+
+// 表示値どうしの差。該当する条件かつ12走以上でのみ出す。
+const compared = parse("先行傾向　野畑凌｜逃げ 53.0%（80/151走） 平均37.2% 該当｜先行 68.8%（225/327走） 平均53.8% 該当｜2026.07.06〜2027.01.01");
+assert.equal(riderDifference(compared.conditions[0]),"+15.8pt");
+assert.equal(riderDifference(compared.conditions[1]),"+15.0pt");
+for (const [rate,count,applies,average,diff] of [
+  ["34.2%",120,"該当","37.2%","−3.0pt"],
+  ["12.5%",16,"該当","12.5%","±0.0pt"],
+  ["50.0%",12,"該当","10.2%","+39.8pt"],
+  ["50.0%",12,"該当","—",""],
+  ["100.0%",11,"該当","37.2%",""],
+  ["—",0,"該当","37.2%",""],
+  ["53.0%",151,"対象外","37.2%",""],
+  ["34.2%",120,"不明","37.2%",""]
+]) assert.equal(riderDifference({rate,count,applies,average}),diff);

@@ -204,6 +204,12 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
     z=pace_value(pace,moves,model)
     import nankan_form
     form={} if mixed else nankan_form.predict(history, day, course, distance, horses)
+    if course == "川崎" and not mixed:
+        import kawasaki_lead
+        chosen = kawasaki_lead.adjust(new, horses, model, estimates)
+        if chosen != new:
+            horses[chosen[0]]["rider_lead_note"] = "馬の序盤予測と、今回の馬に当てはまる騎手の実績を比べて先頭候補を変更。"
+            new = chosen
     challenger=nankan_review.lead_pair(new,model,estimates)[1]
     confidence=nankan_review.confidence(new,band,z,estimates)
     if course!='大井':
