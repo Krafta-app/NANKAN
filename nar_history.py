@@ -184,11 +184,12 @@ class RaceRow:
 
     __slots__ = (
         "place", "day", "rno", "dist", "turn", "surface", "baba",
-        "tenko", "field_size", "condition", "race_name", "corner_positions", "opening", "first_three",
+        "tenko", "field_size", "condition", "race_name", "corner_positions", "opening", "first_three", "first_corner",
     )
 
     def __init__(self, place, day, rno, dist=0, turn="", surface="", baba="",
-                 tenko="", field_size=0, condition="", race_name="", corner_positions=None, opening=None, first_three=None):
+                 tenko="", field_size=0, condition="", race_name="", corner_positions=None, opening=None, first_three=None,
+                 first_corner=None):
         self.place = place
         self.day = day
         self.rno = rno
@@ -203,6 +204,7 @@ class RaceRow:
         self.corner_positions = corner_positions or {}
         self.opening = opening
         self.first_three = first_three
+        self.first_corner = first_corner
 
     @property
     def key(self):
@@ -421,11 +423,15 @@ def _build(located: Mapping[str, Mapping[str, Tuple[Path, str]]],
             if since and day < since:
                 continue
             corner: Dict[int, List[int]] = {}
+            # None は旧データ用。空の辞書は名称や初角順位がなく判定できない。
+            first_corner = None
             for i in range(1, 9):
+                label = _text(row.get(f"コーナー名称{i}"))
                 order = row.get(f"コーナー通過順{i}") or ""
-                if not order.strip():
-                    continue
-                for umaban, pos in parse_corner_order(order).items():
+                positions = parse_corner_order(order) if order.strip() else {}
+                if first_corner is None and re.search(r"[1-4](角|コーナー)$", label):
+                    first_corner = positions
+                for umaban, pos in positions.items():
                     corner.setdefault(umaban, []).append(pos)
             if month.startswith("daily:") and (place, day, rno) in completed_races:
                 continue
@@ -447,7 +453,7 @@ def _build(located: Mapping[str, Mapping[str, Tuple[Path, str]]],
                 field_size=_to_int(row.get("頭数"), 0) or 0,
                 condition=_text(row.get("条件")),
                 race_name=_text(row.get("レース名")),
-                corner_positions=corner,
+                corner_positions=corner, first_corner=first_corner or {},
             )
 
         for row in _read_csv_rows(_load_bytes(blob.get("horselist"))):

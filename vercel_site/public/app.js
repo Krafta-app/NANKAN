@@ -920,7 +920,7 @@ function riderTendency(text) {
     if (!name) return null;
     if (data.length === 4) {
       const escape = riderCondition(data[1], "逃げ");
-      const front = riderCondition(data[2], "先行");
+      const front = riderCondition(data[2], data[2].startsWith("初角先行 ") ? "初角先行" : "先行");
       if (!escape || !front || !data[3]) return null;
       return {name, conditions: [escape, front], period: data[3]};
     }
@@ -945,7 +945,7 @@ function riderTendency(text) {
 
 // 実測の分子・分母と今回の馬の条件を別々に扱う。「対象外」でも騎手の過去の率は残す。
 function riderCondition(raw, type) {
-  const parsed = raw?.match(/^(逃げ|先行) (—|\d+(?:\.\d)?%)（(\d+)\/(\d+)走） 平均(—|\d+(?:\.\d)?%) (該当|対象外|不明)$/);
+  const parsed = raw?.match(/^(逃げ|先行|初角先行) (—|\d+(?:\.\d)?%)（(\d+)\/(\d+)走） 平均(—|\d+(?:\.\d)?%) (該当|対象外|不明)$/);
   if (!parsed || parsed[1] !== type) return null;
   const [, , rate, hits, rides, average, applies] = parsed;
   const count = Number(rides), successes = Number(hits);
@@ -987,8 +987,14 @@ function addRiderGuide(guide, rider, add) {
   const help = add(guide, "details", "");
   add(help, "summary", "", "逃げ率と先行率の見方");
   add(help, "p", "", "逃げ率　近3走で逃げて1着、または3番人気以下で逃げて2着の馬に騎乗し、次走も逃げた割合。");
-  add(help, "p", "", "先行率　前走で3番手以内だった馬に騎乗し、次走も3番手以内に付けた割合。");
-  add(help, "p", "", "最初の通過点で先頭なら逃げ、3番手以内なら先行です。馬の序盤は左が最新です。");
+  if (rider.conditions[1].type === "初角先行") {
+    add(help, "p", "", "先行率　前走の最初のコーナーで3番手以内だった馬に騎乗し、次走も最初のコーナーで3番手以内に付けた割合。");
+    add(help, "p", "", "逃げは最初の通過点で先頭。川崎900mでは向正面で逃げを、その次の3角で先行を判定します。");
+    add(help, "p", "", "馬の序盤は近5走のうち記録があるレースの最初の通過順位。左が最新です。");
+  } else {
+    add(help, "p", "", "先行率　前走で3番手以内だった馬に騎乗し、次走も3番手以内に付けた割合。");
+    add(help, "p", "", "最初の通過点で先頭なら逃げ、3番手以内なら先行です。馬の序盤は左が最新です。");
+  }
   add(help, "p", "", "南関4場の過去180日間を集計し、各出走の前180日以内の近走で判定します。詳細で逃げ・先行の回数／騎乗数を確認できます。");
   add(help, "p", "", "今回の馬が条件を満たしても12走未満は「参考」、騎乗がなければ「—」。馬の情報が足りない場合は「不明」です。");
 }
@@ -1005,7 +1011,8 @@ function addRiderComparison(summary, details, rider, history, add) {
   for (const item of rider.conditions) {
     const box = add(measures, "span", "rider-measure");
     box.dataset.applies = item.applies;
-    const title = item.type === "逃げ" ? "逃げ好走馬の逃げ率" : "前走先行馬の先行率";
+    const title = item.type === "逃げ" ? "逃げ好走馬の逃げ率"
+      : item.type === "初角先行" ? "最初の角での先行率" : "前走先行馬の先行率";
     add(box, "span", "rider-condition", title);
     add(box, "strong", "rider-rate", item.rate);
     const diff = riderDifference(item);

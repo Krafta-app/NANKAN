@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict");
 const source = require("node:fs").readFileSync(__dirname + "/public/app.js", "utf8");
-const {riderTendency: parse, riderPosition: position, riderDifference} = require("node:vm").runInNewContext(
+const {riderTendency: parse, riderPosition: position, riderDifference, addRiderGuide} = require("node:vm").runInNewContext(
   source.slice(source.indexOf("function riderTendency("),source.indexOf("function renderRiderTendencies(")) +
-  "\n({riderTendency,riderPosition,riderDifference})"
+  "\n({riderTendency,riderPosition,riderDifference,addRiderGuide})"
 );
 const note = "先行傾向　笹川翼｜前寄り｜3番手以内71.6%（131/183走）｜平均61.4%｜先頭36.6%｜前走1〜2番手｜2026.07.06〜2027.01.01";
 const actual = parse(note);
@@ -78,3 +78,22 @@ for (const [rate,count,applies,average,diff] of [
   ["53.0%",151,"対象外","37.2%",""],
   ["34.2%",120,"不明","37.2%",""]
 ]) assert.equal(riderDifference({rate,count,applies,average}),diff);
+
+// 旧予想では最初の通過点、新予想では最初のコーナーで先行を判定。
+const atCorner = parse(conditioned.replace("｜先行 ", "｜初角先行 "));
+assert.equal(atCorner.conditions[1].type,"初角先行");
+assert.equal(atCorner.conditions[1].rate,"60.0%");
+assert.equal(atCorner.conditions[1].applies,"対象外");
+assert.deepEqual(atCorner.conditions[0],pair.conditions[0]);
+assert.equal(parse(conditioned.replace("｜先行 ", "｜初角 ")),null);
+assert.equal(parse(conditioned.replace("｜逃げ ", "｜初角先行 ")),null);
+function guideText(rider) {
+  const lines = [];
+  addRiderGuide({},rider,(_parent,_tag,_cls,text)=>{ if(text)lines.push(text); return {}; });
+  return lines.join(" ");
+}
+assert.doesNotMatch(guideText(pair),/3角|最初のコーナー/);
+assert.match(guideText(pair),/最初の通過点で先頭なら逃げ、3番手以内なら先行/);
+assert.match(guideText(atCorner),/前走の最初のコーナーで3番手以内.+次走も最初のコーナーで3番手以内/);
+assert.match(guideText(atCorner),/向正面で逃げ.+3角で先行/);
+assert.match(guideText(atCorner),/馬の序盤.+最初の通過順位/);
