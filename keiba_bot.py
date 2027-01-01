@@ -27,6 +27,7 @@ import networkx as nx
 from race_condition import apply_condition
 from race_confidence import coverage, race_cautions
 import exchange_race
+import field_review
 
 try:
     # NAR公式の月次レースCSVから作る実績データベース。
@@ -2952,7 +2953,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20270101_relative_opponents30_recovery2"
+SCORE_POLICY_VERSION = "v20270102_field_rider_shortlist"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -7828,7 +7829,7 @@ def apply_ability_allocation(scored_data):
 
 
 def _deterministic_total(sc):
-    """1頭の合計点(最大100＋盛返③上乗せ)。
+    """1頭の合計点。通常戦は⑨騎手補正を含む。
     A案(既定): ⑧能力65(相対30/騎手10/近走10/速度30/前走20) + ③盛返 + ④調教20 + ⑥対戦表10。
     従来(NANKAN_ALLOCATION=legacy): ②騎手15 + ③盛返 + ④調教20 + ⑤相対50 + ⑥対戦表10。
     比較不可馬も通常式で合計し、⑤相対には騎手P順位による
@@ -7845,7 +7846,8 @@ def _deterministic_total(sc):
     spt = int(sc.get("score_pattern", 0) or 0)  # 好走パターン(ユーザーメモ)による±5
     sct = int(sc.get("score_chokyo_top", 0) or 0)  # 全体＋レース内の調教順位加点（合計最大8）
     return (s2 + s3 + s4 + s5 + s6 + sp + spt + sct + int(sc.get("score_condition") or 0)
-            + int(sc.get("score_chokyo_best") or 0) + exchange_race.extra(sc))
+            + int(sc.get("score_chokyo_best") or 0) + exchange_race.extra(sc)
+            + int(sc.get("score_field") or 0))
 
 
 def _format_pattern_short(pattern):
@@ -7914,6 +7916,8 @@ def apply_pattern_bonus(scored_data, horses_data, pace_speed_list, patterns):
 def format_deterministic_evaluation(horses_data: dict, cyokyo_data: dict, scored_data: dict, danwa_data: dict):
     apply_no_relative_scores(scored_data)
     apply_ability_allocation(scored_data)
+    field_review.apply(horses_data, scored_data, _deterministic_total,
+                       enabled=ability_allocation_enabled() and not _is_jra_exchange_race(horses_data))
     totals = []
     for umaban in horses_data.keys():
         sc = scored_data.get(str(umaban), {})
@@ -8038,7 +8042,11 @@ def format_deterministic_evaluation(horses_data: dict, cyokyo_data: dict, scored
             ability_disp = f"⑧能力{int(sc['score_ability'])}({part_txt}) "
         if sc.get("chokyo_best_detail"):
             chokyo_top_disp += " " + sc["chokyo_best_detail"]
-        block += f"【内訳】{ability_disp}⑤{rel_label}={s5} ④調教{s4}{prev_disp} ②騎手{jockey_score_disp} ⑥対戦{s6} ③盛返{s3}{pace_disp}{pat_disp}{chokyo_top_disp}\n"
+        field_disp = ""
+        if "score_field" in sc:
+            field_disp = (f" ⑨補正{sc['score_field']:+d}（騎手基礎P{sc['jockey_p_base']}"
+                          f"／平均{sc['field_jockey_mean']:.1f}）")
+        block += f"【内訳】{ability_disp}⑤{rel_label}={s5} ④調教{s4}{prev_disp} ②騎手{jockey_score_disp} ⑥対戦{s6} ③盛返{s3}{pace_disp}{pat_disp}{chokyo_top_disp}{field_disp}\n"
         if sc.get("oi_jra_rank") and ability_disp:
             block += f"【転入補完】JRA前走{sc['oi_jra_rank']}着。能力の前走分は{parts['前走']:g}点（上限は2着相当）\n"
         if sc.get("exchange_workout"):
@@ -10652,6 +10660,13 @@ def build_evaluation_list(grades, horses_data, scored_data=None, current_course=
     leader = _score_leader_line(horses_data, scored_data)
     if leader:
         eval_text += "\n" + leader
+        picks = field_review.shortlist(horses_data, scored_data, _deterministic_total, current_course)
+        if picks:
+            first, second, third = picks
+            if field_review.use_partners(current_course):
+                eval_text += f"\n3着内候補　最高点[{first}] ＋ 相手[{second}][{third}]"
+            else:
+                eval_text += f"\n3着内候補　[{first}][{second}][{third}]（総合点順）"
         field = []
         for grade, numbers in rank_map.items():
             for u in numbers:
