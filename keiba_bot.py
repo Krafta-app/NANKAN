@@ -7571,6 +7571,8 @@ def finalize_grades(grades, horses, scores, locks, place=None, race_title="", *,
             result = kawasaki_sab.apply(result, horses, rows, names, totals, locks)
         import duel_grades
         result = duel_grades.apply(result, horses, rows, names, totals, locks, place)
+        import target_grades
+        result = target_grades.apply(result, horses, rows, names, totals, locks)
     return result
 
 
@@ -9844,7 +9846,7 @@ def predict_pace_python(horses_data, danwa_data, current_distance_str, horse_pat
     for horse in horses_data.values():
         horse.pop("oi_h2h_protected", None)
         horse.pop("oi_front_rank", None)
-        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate","rider_lead_note","sequence_note","duel_profile"):
+        for key in ("tactic_rank","tactic_place","tactic_merit","race_outlook","review_d","tactic_challenger","form_estimate","rider_lead_note","sequence_note","duel_profile","class_form"):
             horse.pop(key,None)
     if is_debut_race(race_title) or is_debut_race(current_distance_str):
         return "【展開予想】新馬戦のため、通過順の予想・検証は対象外です。", [], {}

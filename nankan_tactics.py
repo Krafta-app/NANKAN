@@ -194,6 +194,11 @@ def decision(current,base,points,speed,rank,merit,place,locked):
 def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed):
     if not history or len(order)<3 or pace not in ('H','M~H','M','S'):
         return None
+    # 通過順が少ない通常戦でも、不足した材料だけでDを確定させない。
+    if not mixed and day.strftime("%Y%m%d") >= "20260701":
+        for h in horses.values():
+            if not h.get("scratched"):
+                h["class_form"] = None
     x=card(history,day,course,distance,title,horses,order,pace,comments,mixed)
     model=estimate(x)
     if not model:return None
@@ -204,6 +209,8 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
     z=pace_value(pace,moves,model)
     import nankan_form
     form={} if mixed else nankan_form.predict(history, day, course, distance, horses)
+    import class_form
+    class_values = {} if mixed else class_form.predict(history, day, course, distance, horses)
     if course == "川崎" and not mixed:
         import kawasaki_lead
         chosen = kawasaki_lead.adjust(new, horses, model, estimates)
@@ -224,6 +231,8 @@ def forecast(history,day,course,distance,title,horses,order,pace,comments,mixed)
         h['tactic_challenger']=challenger
         if not mixed:
             h['form_estimate']=form.get(u)
+            if class_values:
+                h['class_form'] = class_values.get(str(u))
             h['review_d']=(distance,x['h'][u]['prior'],estimates['placed'][u],
                            estimates['h'].get(u,[0]*4)[3])
         h['tactic_rank']=new.index(u)+1 if u in new else 99
