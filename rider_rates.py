@@ -20,7 +20,7 @@ def _number(value):
 
 
 def _position(pas, size):
-    # 最初の記録が空なら、後のコーナーで代用しない。
+    # 距離や地点名を問わず保存通過順の先頭を使う。欠測時は後の順位で補わない。
     pos = _number(str(pas or '').split('-')[0])
     return pos if 1 <= pos <= (size or 18) and pos <= 18 else None
 
@@ -46,42 +46,7 @@ def _good_escape(pos, rank, pop):
     return pos == 1 and (rank == 1 or rank == 2 and pop > 2)
 
 
-def _corner_position(row, history, name, when):
-    """実コーナーの最初の地点。名称のない旧履歴だけは南関の区間構成で補う。"""
-    if isinstance(row, dict):
-        place = nar._norm_place(row.get('place') or row.get('source_place'))
-        dist = nar._to_int(row.get('dist'))
-        pas, size = row.get('pas'), _number(row.get('field_size'))
-        if place and place not in nar.NANKAN_PLACES:
-            return None
-        if history is not None and name and place:
-            matches = [r for r in history.by_horse.get(nar._text(name), ())
-                       if r.day == when and r.place == place]
-            if len(matches) > 1:
-                return None
-            if matches:
-                run = matches[0]
-                if dist and run.dist and dist != run.dist:
-                    return None
-                if row.get('gate_no') and _number(row['gate_no']) != run.umaban:
-                    return None
-                return _corner_position(run, history, name, when)
-    else:
-        place, dist, pas, size = row.place, row.dist, row.pas, row.field_size
-        if place not in nar.NANKAN_PLACES:
-            return None
-        if history is not None:
-            race = history.races.get(row.race_key)
-            first = getattr(race, 'first_corner', None)
-            if first is not None:
-                return _position(first.get(row.umaban), size)
-    if place == '川崎' and dist == 900:
-        parts = str(pas or '').split('-')
-        return _position(parts[1], size) if len(parts) == 3 else None
-    return _position(pas, size)
-
-
-def conditions(rows, day, history=None, name=None):
+def conditions(rows, day):
     """近3走の逃げ好走と前走の先行を独立に判定。欠測はNoneで保持する。"""
     previous = day = _day(day)
     outcomes = []
@@ -111,8 +76,7 @@ def conditions(rows, day, history=None, name=None):
         previous = when
         pos = _position(pas, size)
         if not outcomes:
-            corner = _corner_position(row, history, name, when)
-            front = None if corner is None else corner <= 3
+            front = None if pos is None else pos <= 3
         if pop and not 1 <= pop <= (size or 18):
             pop = None
         outcomes.append(_good_escape(pos, rank, pop))
@@ -131,6 +95,8 @@ def _events(history):
             if row.place not in nar.NANKAN_PLACES or not row.rank or not row.jockey:
                 continue
             pos = _position(row.pas, row.field_size)
+            if pos is None:
+                continue
             prior = []
             for k in range(index+1, len(runs)):
                 previous = runs[k]
@@ -143,12 +109,9 @@ def _events(history):
                 prior.append(previous)
                 if len(prior) == 3:
                     break
-            lead, front = conditions(prior, row.day, history)
-            corner = _corner_position(row, history, row.horse, row.day) if front else None
-            lead = lead and pos is not None
-            front = front and corner is not None
+            lead, front = conditions(prior, row.day)
             if lead or front:
-                events.append((row.day, row.jockey, bool(lead), bool(front), pos, corner))
+                events.append((row.day, row.jockey, bool(lead), bool(front), pos))
     events.sort()
     return [e[0] for e in events], events
 
@@ -159,14 +122,14 @@ def _summary(history, day):
     start = bisect_left(days, day - timedelta(days=WINDOW))
     stop = bisect_left(days, day)
     data = defaultdict(lambda: [0, 0, 0, 0])
-    for _, jockey, lead, front, pos, corner in events[start:stop]:
+    for _, jockey, lead, front, pos in events[start:stop]:
         v = data[jockey]
         if lead:
             v[0] += 1
             v[1] += pos == 1
         if front:
             v[2] += 1
-            v[3] += corner <= 3
+            v[3] += pos <= 3
     totals = [sum(row[i] for row in data.values()) for i in range(4)]
     pool = Counter({k: row[0]+row[2] for k, row in data.items()})
     period = f'{days[start]:%Y.%m.%d}〜{days[stop-1]:%Y.%m.%d}' if start < stop else '記録なし'
@@ -188,7 +151,7 @@ def for_horse(horse, day, history=None):
     data, pool, total, period = _summary(history, day)
     key = nar._resolve_short_name(horse.get('jockey') or '', pool)
     counts = data.get(key, (0, 0, 0, 0))
-    lead, front = conditions(horse.get('hist'), day, history, horse.get('name'))
+    lead, front = conditions(horse.get('hist'), day)
     return dict(lead=_metric(counts[1], counts[0], total[1], total[0], lead),
                 front=_metric(counts[3], counts[2], total[3], total[2], front),
                 period=period)
@@ -204,7 +167,7 @@ def text(name, rates):
                 f"平均{pct(item['mean'])} {state}")
 
     return '｜'.join([f"先行傾向　{name or '騎手未定'}", line('逃げ', rates['lead']),
-                     line('初角先行', rates['front']), rates['period']])
+                     line('先行', rates['front']), rates['period']])
 
 
 def attach(horses, day, history=None):

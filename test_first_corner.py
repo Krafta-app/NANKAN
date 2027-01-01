@@ -1,4 +1,4 @@
-"""初角の記録を逃げ率と切り分ける回帰テスト。"""
+"""逃げも先行も保存された通過順の最初の数字にそろえる。"""
 from datetime import date
 from unittest import TestCase
 from unittest.mock import patch
@@ -6,47 +6,28 @@ import nar_history as nar
 import rider_rates as rates
 
 
-class InitialCornerTests(TestCase):
+class FirstPositionTests(TestCase):
     target = date(2027, 1, 2)
 
-    def _history(self, start='向正面', first='３角', order='5,4,3,2,1'):
-        race = dict(競馬場='川崎', 競走年月日='20270101', レース番号='1', 距離='900', 頭数='5',
-                    コーナー名称1=start, コーナー通過順1='1,2,3,4,5',
-                    コーナー名称2=first, コーナー通過順2=order,
-                    コーナー名称3='４角', コーナー通過順3='1,2,3,4,5')
-        horse = dict(競馬場='川崎', 競走年月日='20270101', レース番号='1', 馬番='1',
-                     馬名='テスト', 着順='1', 騎手名='甲')
-        with patch.object(nar, '_load_bytes', return_value=b''), \
-             patch.object(nar, '_read_csv_rows', side_effect=[[race], [horse]]):
-            return nar._build({'202701': {}})
+    def test_first_number_including_kawasaki_900(self):
+        for dist in (900, 1400, 2000):
+            for pas, expected in [('6-3-6', (False, False)), ('3-5-5', (False, True)),
+                                  ('1-6-3', (True, True)), ('4-1-2', (False, False)),
+                                  ('-1-2', (None, None))]:
+                with self.subTest(dist=dist, pas=pas):
+                    row = dict(place='川崎', date='27.1.1', dist=dist, pas=pas, rank=1)
+                    self.assertEqual(rates.conditions([row], self.target), expected)
 
-    def _conditions(self, h, **extra):
-        r = dict(place='川崎', date='27.1.1', dist='900', gate_no=1, pas='1-2-3', rank=1)
-        r.update(extra)
-        return rates.conditions([r], self.target, h, 'テスト')
-
-    def test_previous_run_and_card_lookup_agree(self):
-        h = self._history()
-        self.assertEqual(rates.conditions(h.runs, self.target, h), (True, False))
-        self.assertEqual(self._conditions(h), (True, False))
-        self.assertEqual(self._conditions(h, gate_no=3), (True, None))
-        self.assertEqual(self._conditions(h, date='27.1.2'), (None, None))
-
-    def test_straight_and_stands_not_corners(self):
-        h = self._history('スタンド前', '１周３角')
-        self.assertEqual(self._conditions(h), (True, False))
-        self.assertEqual(self._conditions(self._history('１角', '２角')), (True, True))
-
-    def test_missing_first_corner_does_not_borrow_the_next(self):
-        for order in ('', '5,4,3,2'):
-            h = self._history(order=order)
-            self.assertEqual(self._conditions(h), (True, None))
-            self.assertEqual(rates.conditions(h.runs, self.target, h), (True, None))
-
-    def test_legacy_records_need_three_positions_at_kawasaki_900(self):
-        self.assertEqual(self._conditions(None, pas='1-5-2'), (True, False))
-        self.assertEqual(self._conditions(None, pas='1-2'), (True, None))
-        self.assertEqual(self._conditions(None, place='門別'), (True, None))
+    def test_rider_sample_counts_use_first_number(self):
+        from types import SimpleNamespace
+        def start(day, pas):
+            return SimpleNamespace(day=date(2026, 12, day), place='川崎', dist=900, pas=pas,
+                                   rank=1, pop=1, field_size=9, jockey='甲', birth=None)
+        class History:
+            by_horse = {'馬A': [start(30, '6-2-2'), start(10, '3-5-5')],
+                        '馬B': [start(30, '1-5-5'), start(10, '1-6-3')],
+                        '馬C': [start(30, '2-1-1'), start(10, '6-3-6')]}
+        self.assertEqual(list(rates._summary(History(), self.target)[2]), [1, 1, 2, 1])
 
     def test_jan1_supplement_preserves_opponent_columns(self):
         from pathlib import Path

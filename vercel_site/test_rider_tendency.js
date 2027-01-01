@@ -79,7 +79,7 @@ for (const [rate,count,applies,average,diff] of [
   ["34.2%",120,"不明","37.2%",""]
 ]) assert.equal(riderDifference({rate,count,applies,average}),diff);
 
-// 旧予想では最初の通過点、新予想では最初のコーナーで先行を判定。
+// 最初の数字で統一。過去に初角で集計した保存分だけは元の定義で表示する。
 const atCorner = parse(conditioned.replace("｜先行 ", "｜初角先行 "));
 assert.equal(atCorner.conditions[1].type,"初角先行");
 assert.equal(atCorner.conditions[1].rate,"60.0%");
@@ -93,7 +93,8 @@ function guideText(rider) {
   return lines.join(" ");
 }
 assert.doesNotMatch(guideText(pair),/3角|最初のコーナー/);
-assert.match(guideText(pair),/最初の通過点で先頭なら逃げ、3番手以内なら先行/);
+assert.match(guideText(pair),/通過順の最初の数字で判定。1なら逃げ、1〜3なら先行/);
+assert.match(guideText(pair),/6→3→6」.*6番手/);
 assert.match(guideText(atCorner),/前走の最初のコーナーで3番手以内.+次走も最初のコーナーで3番手以内/);
 assert.match(guideText(atCorner),/向正面で逃げ.+3角で先行/);
 assert.match(guideText(atCorner),/馬の序盤.+最初の通過順位/);
