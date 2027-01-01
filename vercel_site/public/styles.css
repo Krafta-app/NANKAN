@@ -955,6 +955,26 @@ body[data-course] .control-band { display: none; }
   line-height: 1.35;
 }
 
+.prediction-inline .ride-styles {
+  display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.prediction-inline .ride-styles strong {
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #185c4b;
+  background: #e6f3ec;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 .prediction-inline .chokyo-label,
 .prediction-inline .race-content-label {
   font-size: 12px;
@@ -1279,12 +1299,11 @@ textarea {
   #statusLine { max-width: calc(100vw - 200px); }
   .brand h1 small { letter-spacing: 0; margin-left: 2px; }
   .brand-mark { width: 31px; }
-  .tabs {
-    overflow-x: auto;
-  }
-
-  .tab {
-    flex: 0 0 auto;
+  #raceTabs { padding-inline: 0; }
+  #raceTabs .tab {
+    flex: 1 0 auto;
+    font-size: clamp(12px, 3.4vw, 13px);
+    padding-inline: 3px;
   }
 
   .tab-panel {
@@ -1955,18 +1974,7 @@ textarea {
   padding: 5px 9px;
   font-weight: 700;
 }
-.stable-intro {font-weight:800;color:var(--green);font-size:14px;margin:4px 0 14px}
-.stable-table {width:100%;border-collapse:collapse;font-size:13px;line-height:1.55}
-.stable-table th,.stable-table td {text-align:left;padding:10px 5px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.stable-table th {color:var(--muted);font-size:12px;background:#f8faf5}
-.stable-table :is(th,td):last-child {white-space:nowrap;text-align:center}
-.stable-table td:first-child {font-weight:700;width:30%}
-.stable-table td:nth-child(2) {white-space:pre-wrap}
-.stable-table td {vertical-align:top}
 .eval-line.axis-pick {color:var(--green);font-weight:800;background:#eaf5ee;padding:5px 8px;border-radius:6px}
-.stable-table .placed td:last-child {color:var(--green);font-weight:800;background:#eaf5ee}
-.stable-help {color:var(--muted);font-size:12px;line-height:1.75;margin:14px 0}
-.stable-link {text-align:left;cursor:pointer;color:var(--green);padding:3px 0;text-decoration:underline;text-underline-offset:3px;font:inherit;border:0;background:transparent}
 #panelAi .horse-header {scroll-margin-top:100px}
 
 .eval-rank-row { display: grid; grid-template-columns: 24px 1fr; align-items: baseline; padding-block: 3px; }
@@ -1979,7 +1987,6 @@ textarea {
 .eval-head span { font-size: 11px; }
 .eval-rank-row + .eval-line { margin-top: 7px; }
 .eval-rank-row .rank-D { color: #79660b; }
-.stable-table { min-width: 0; }
 
 /* 調教注目馬はランクの直下に常設し、判定の内訳だけを折りたたむ。 */
 .eval-training {

@@ -2811,6 +2811,32 @@ def _extract_field_gate(z_full_text=""):
         return field_size, gate_no
     return None, None
 
+def _good_ride_labels(history):
+    """近5走で勝った時、または人気を上回って2着だった時の乗り方（表示専用）。"""
+    labels = []
+    for run in (history or [])[:5]:
+        if not isinstance(run, dict) or re.search("能試|調試|取消|除外|取止", str(run.get("text") or "")):
+            continue
+        rank = _rank_to_int(run.get("rank"), 0)
+        pop = _rank_to_int(run.get("pop"), 0)
+        size = _rank_to_int(run.get("field_size"), 0)
+        if not (rank == 1 or (rank == 2 and 2 < pop <= (size or 18))):
+            continue
+        pas = str(run.get("pas") or "").strip()
+        if not re.fullmatch(r"[1-9]\d?(?:-[1-9]\d?)*", pas) or max(map(int, pas.split("-"))) > (size or 18):
+            continue
+        style = _style_from_pas(pas)
+        style = {"番手": "先行", "追い込み": "追込"}.get(style, style)
+        frame = _rank_to_int(run.get("frame"), 0)
+        gate = _rank_to_int(run.get("gate_no"), 0)
+        outside = (_frame_group(frame) == "外枠" if 1 <= frame <= 8 else
+                   0 < gate <= size and _gate_group(size, gate) == "外目")
+        label = "◎" + ("外枠" if outside else "") + style
+        if label not in labels:
+            labels.append(label)
+    return labels
+
+
 def build_race_content_summary(history):
     if not history:
         return "【近走】過去戦績なし。"
@@ -8022,6 +8048,10 @@ def format_deterministic_evaluation(horses_data: dict, cyokyo_data: dict, scored
             interval = f"前走から{days}日／" if days is not None else ""
             block += f"【状態補正】{int(sc['score_condition']):+d}点（{interval}{sc['condition_note']}／合計±5点まで）\n"
         block += speed_line
+        # 馬名・騎手・点数・内訳の並びは、保存版の再集計でも参照するため維持する。
+        ride_labels = _good_ride_labels(data.get("hist"))
+        if ride_labels:
+            block += "【好走時】" + "　".join(ride_labels) + "\n"
         block += f"{flags} 「{comment}」\n" if flags else f"「{comment}」\n"
         block += f"【調教】\n{cyokyo_display}\n"
         block += f"🐎レース内容\n{race_content}\n"
@@ -10896,6 +10926,17 @@ def build_speed_index_table(horses_data, scored_data):
         f'<tbody>{"".join(body)}</tbody></table></div>'
     )
 
+_RIDE_STYLES_CSS = """
+        .ride-styles { display: inline-flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 4px 0; color: #516160; font-size: 12px; }
+        .ride-styles strong { padding: 1px 6px; border-radius: 4px; color: #185c4b; background: #e6f3ec; white-space: nowrap; font-size: 13px; }
+"""
+
+
+def _ride_styles_html(escaped_line):
+    tags = "".join(f"<strong>{label}</strong>" for label in escaped_line.removeprefix("【好走時】").split())
+    return f'<span class="ride-styles" title="近5走で1着、または3番人気以下で2着のときの乗り方">好走時{tags}</span>'
+
+
 def generate_html_output(year, month, day, place_name, r_num, header1, pace_text, eval_list_text, match_txt, ai_out_clean, details_text, index_table_html="(相対評価データなし)", speed_index_html="(指数データなし)"):
     
     def format_rank_text(text):
@@ -10928,6 +10969,7 @@ def generate_html_output(year, month, day, place_name, r_num, header1, pace_text
         t = t.replace('[[B]]', '<strong class="chokyo-fast">').replace('[[/B]]', '</strong>')
         lines = t.split('\n')
         result = []
+        header_index = None
         in_chokyo = False
         in_race_content = False
 
@@ -10977,7 +11019,10 @@ def generate_html_output(year, month, day, place_name, r_num, header1, pace_text
                 uma_id = str(ord(uma_m.group(1)) - 0x245f) if uma_m else (re.match(r'^\[?(\d{1,2})', stripped).group(1) if re.match(r'^\[?(\d{1,2})', stripped) else '0')
                 line_colored = re.sub(r'([SABCDEFG])(?![\w&<>])', lambda m: f'<span class="rank-{m.group(1)}">{m.group(1)}</span>', line)
                 mark_btn = f'<span class="mark-btn" data-uma="{uma_id}" data-mark="" onclick="cycleMark(this)"></span>'
+                header_index = len(result)
                 result.append(f'<div class="horse-header">{mark_btn}<span>{line_colored}</span></div>')
+            elif stripped.startswith('【好走時】') and header_index is not None:
+                result[header_index] += _ride_styles_html(stripped)
             elif '【調教】' in stripped:
                 close_open_blocks()
                 result.append('<span class="chokyo-label">【調教】</span><div class="chokyo-text">')
@@ -11066,6 +11111,7 @@ def generate_html_output(year, month, day, place_name, r_num, header1, pace_text
         .chokyo-top3 {{ font-weight: bold; color: #c0392b; }}
         .chokyo-red {{ font-weight: bold; color: #d0021b; }}
         .chokyo-detail {{ font-size: 0.6em; font-weight: normal; }}
+        {_RIDE_STYLES_CSS}
         .race-content-label {{ font-size: 0.85em; font-weight: bold; color: #4d5b2c; }}
         .race-content-text {{ font-size: 0.82em; color: #3f4a2a; background: #fbfcf2; border-left: 3px solid #a3b35c; padding: 6px 8px; border-radius: 4px; margin: 3px 0 8px; }}
         .jockey-line {{ display: block; font-size: 0.82em; color: #555; line-height: 1.35; margin: 1px 0 3px; }}
@@ -11204,6 +11250,7 @@ def generate_combined_html(year, month, day, place_name, race_results):
         t = t.replace('[[B]]', '<strong class="chokyo-fast">').replace('[[/B]]', '</strong>')
         lines = t.split('\n')
         result = []
+        header_index = None
         in_chokyo = False
         in_race_content = False
 
@@ -11252,7 +11299,10 @@ def generate_combined_html(year, month, day, place_name, race_results):
                 uma_id = str(ord(uma_m.group(1)) - 0x245f) if uma_m else (re.match(r'^\[?(\d{1,2})', stripped).group(1) if re.match(r'^\[?(\d{1,2})', stripped) else '0')
                 line_c = re.sub(r'([SABCDEFG])(?![\w&<>])', lambda m: f'<span class="rank-{m.group(1)}">{m.group(1)}</span>', line)
                 mark_btn = f'<span class="mark-btn" data-uma="{uma_id}" data-race="{race_num}" data-mark="" onclick="cycleMark(this)"></span>'
+                header_index = len(result)
                 result.append(f'<div class="horse-header">{mark_btn}<span>{line_c}</span></div>')
+            elif stripped.startswith('【好走時】') and header_index is not None:
+                result[header_index] += _ride_styles_html(stripped)
             elif '【調教】' in stripped:
                 close_open_blocks()
                 result.append('<span class="chokyo-label">【調教】</span><div class="chokyo-text">')
@@ -11454,6 +11504,7 @@ def generate_combined_html(year, month, day, place_name, race_results):
         .chokyo-top3 {{ font-weight: bold; color: #c0392b; }}
         .chokyo-red {{ font-weight: bold; color: #d0021b; }}
         .chokyo-detail {{ font-size: 0.6em; font-weight: normal; }}
+        {_RIDE_STYLES_CSS}
         .race-content-label {{ font-size: 0.85em; font-weight: bold; color: #4d5b2c; }}
         .race-content-text {{ font-size: 0.82em; color: #3f4a2a; background: #fbfcf2; border-left: 3px solid #a3b35c; padding: 6px 8px; border-radius: 4px; margin: 3px 0 8px; }}
         .jockey-line {{ display: block; font-size: 0.82em; color: #555; line-height: 1.35; margin: 1px 0 3px; }}
@@ -11730,6 +11781,7 @@ def run_races_iter(year, month, day, place_code, target_races, mode="dify", manu
                             mode in ("dify", "normal", "relative", "pace")
                             and (
                                 "jockey-line" not in data_html
+                                or ".ride-styles" not in data_html
                                 or "race-content-text" not in data_html
                                 or "pace-stable-note" not in data_html
                             )

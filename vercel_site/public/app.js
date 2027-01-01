@@ -32,7 +32,6 @@ const PIN_KEY = "nankan_site_pin";
 const PLACE_FALLBACK = { "10": "大井", "11": "川崎", "12": "船橋", "13": "浦和" };
 const TAB_PANELS = {
   pace: "panelPace",
-  stable: "panelStable",
   odds: "panelOdds",
   speed: "panelSpeed",
   index: "panelIndex",
@@ -53,7 +52,7 @@ function cacheElements() {
     "statusLine", "pinBox", "pinInput", "refreshButton",
     "dateSelect", "placeSelect", "raceRail", "raceSummary",
     "listView", "raceView", "backToList", "raceViewTitle", "prevRace", "nextRace", "sortByRace", "sortByTime", "sortByConf",
-    "panelPace", "panelStable", "panelOdds", "panelSpeed", "panelIndex", "panelAi", "panelMatch", "panelMemo",
+    "panelPace", "panelOdds", "panelSpeed", "panelIndex", "panelAi", "panelMatch", "panelMemo",
   ]) {
     els[id] = document.getElementById(id);
   }
@@ -337,7 +336,7 @@ async function loadRace(raceKey) {
 }
 
 async function ensureFullRaceForActiveTab() {
-  if (!["pace", "stable", "speed", "index", "ai", "match"].includes(state.activeTab)) return;
+  if (!["pace", "speed", "index", "ai", "match"].includes(state.activeTab)) return;
   await ensureFullRace();
 }
 
@@ -363,17 +362,68 @@ async function ensureFullRace() {
 
 function renderHeavyPanelsLoading() {
   for (const [tab, id] of Object.entries(TAB_PANELS)) {
-    if (["pace", "stable", "speed", "index", "ai", "match"].includes(tab)) renderLoading(els[id], "詳細を読み込み中");
+    if (["pace", "speed", "index", "ai", "match"].includes(tab)) renderLoading(els[id], "詳細を読み込み中");
   }
 }
 
 function renderHeavyPanelsError(message) {
-  renderEmpty(els.panelStable, "厩舎情報を取得できません", message);
   renderEmpty(els.panelPace, "展開を取得できません", message);
   renderEmpty(els.panelSpeed, "指数を取得できません", message);
   renderEmpty(els.panelIndex, "相対評価を取得できません", message);
   renderEmpty(els.panelAi, "出走馬分析を取得できません", message);
   renderEmpty(els.panelMatch, "対戦表を取得できません", message);
+}
+
+// 旧保存版は要約が3件までなので、予想時に保存した各馬の近5走から補う。
+// keiba_bot._good_ride_labels と同じ基準。今回の結果やユーザーの印は使わない。
+function savedRideStyles(text) {
+  const horses = new Map();
+  for (const block of text.split(/(?=^\[\d{1,2}\]\S+ 騎:)/m)) {
+    const horse = block.match(/^\[(\d{1,2})\](\S+) 騎:/);
+    const history = block.split(/\r?\n【近走】\r?\n/)[1];
+    if (!horse || !history) continue;
+    const labels = new Set();
+    // 上がり順位の直前には改行が入ることがある（3F 39.9 改行 (5)）。
+    for (const row of history.replace(/\r?\n\(/g, "(").trim().split(/\r?\n/, 5)) {
+      if (/能試|調試|取消|除外|取止/.test(row)) continue;
+      const run = row.match(/\s(\d{1,2}(?:-\d{1,2})*)(?:\([^→]*\))?→([12])着(?:\((\d+)人\))?/);
+      if (!run) continue;
+      const draw = row.match(/(\d+)頭(\d+)番/);
+      const size = Number(draw?.[1]) || 18;
+      const gate = Number(draw?.[2]);
+      if (run[2] === "2" && !(Number(run[3]) > 2 && Number(run[3]) <= size)) continue;
+      const positions = run[1].split("-").map(Number);
+      if (positions.some(p => p < 1 || p > size)) continue;
+      const first = positions[0], last = positions.at(-1);
+      const style = first === 1 ? "逃げ" : first <= 4 ? "先行" :
+        last <= 4 && first - last >= 3 ? "まくり" : first <= 8 ? "差し" : "追込";
+      const frame = row.match(/\s([1-8])枠/);
+      const outside = frame ? Number(frame[1]) >= 6 : gate <= size && (gate - 0.5) / size >= 2 / 3;
+      labels.add("◎" + (outside ? "外枠" : "") + style);
+    }
+    if (labels.size) horses.set(horse[1], { name: horse[2], labels: [...labels] });
+  }
+  return horses;
+}
+
+function fillSavedRideStyles(parsed, text) {
+  if (!text || !parsed.aiEl || parsed.aiEl.querySelector(".ride-styles")) return;
+  const horses = savedRideStyles(text);
+  for (const header of parsed.aiEl.querySelectorAll(".horse-header")) {
+    const num = header.querySelector(".mark-btn")?.dataset.uma;
+    const horse = horses.get(num);
+    if (!horse || horse.name !== parsed.umaMap[num]?.name) continue;
+    const row = document.createElement("span");
+    row.className = "ride-styles";
+    row.title = "近5走で1着、または3番人気以下で2着のときの乗り方";
+    row.textContent = "好走時";
+    for (const label of horse.labels) {
+      const tag = document.createElement("strong");
+      tag.textContent = label;
+      row.appendChild(tag);
+    }
+    header.after(row);
+  }
 }
 
 // ---- data_html から各セクションを取り出し、馬番↔uma_id↔メモ の対応表を作る ----
@@ -421,6 +471,7 @@ function parsePrediction(detail) {
       if (noteText || hasPattern) result.notedUmaban.add(String(umaban));
     }
   }
+  fillSavedRideStyles(result, detail.page?.data_text);
   return result;
 }
 
@@ -898,62 +949,7 @@ function renderPace() {
   }
 }
 
-function stableRows(text) {
-  const rows = [];
-  const pattern = /^\[(\d{1,2})\]([^\s]+)[^\n]*\n話:([^\n]*)/gm;
-  for (const [,num,name,raw] of String(text||"").matchAll(pattern)) {
-    const note = raw.trim();
-    const has = !["","なし","コメントなし","-"].includes(note);
-    rows.push({num,name,has,comment:has ? raw : "未収録"});
-  }
-  return rows;
-}
-function renderStable() {
-  const panel=els.panelStable;
-  if(!panel) return;
-  const detail=state.raceDetail;
-  if(!detail?.pageLoaded) return renderEmpty(panel,"厩舎・結果","レース詳細の読み込みをお待ちください。");
-  const rows=stableRows(detail.page?.data_text);
-  if(!rows.length) return renderEmpty(panel,"厩舎情報なし","この保存版には馬別の談話欄がありません。");
-  const results=new Map((detail.results||[]).map(r=>[String(r.umaban),r.finish_rank]));
-  const intro=document.createElement("p");
-  intro.className="stable-intro";
-  intro.textContent="談話の記載 "+rows.filter(r=>r.has).length+" / "+rows.length+"頭　｜　"+(results.size?"確定着順":detail.resultsAvailable===false?"結果取得エラー":"結果未登録");
-  const table=document.createElement("table");
-  table.className="stable-table";
-  function line(values,header=false){
-    const tr=table.insertRow();
-    for(const value of values){
-      const cell=document.createElement(header?"th":"td");
-      cell.textContent=value;
-      tr.appendChild(cell);
-    }
-    return tr;
-  }
-  line(["馬番・馬名","厩舎コメント（原文）","着順"],true);
-  for (const row of rows) {
-    const rank=results.get(row.num);
-    const tr=line([row.num+" "+row.name,row.comment,rank?rank+"着":"—"]);
-    const button=document.createElement("button");
-    button.className="stable-link";
-    button.type="button";
-    button.textContent=tr.cells[0].textContent;
-    button.addEventListener("click",()=>{
-      showTab("ai");
-      const header=[...els.panelAi.querySelectorAll(".horse-header")].find(h=>h.querySelector(".mark-btn")?.dataset.uma===row.num);
-      (header || els.panelAi).scrollIntoView({block:"start"});
-    });
-    tr.cells[0].replaceChildren(button);
-    if(rank && rank<=3) tr.classList.add("placed");
-  }
-  const help=document.createElement("p");
-  help.className="stable-help";
-  help.textContent="軸馬はS・Aのうち最高ランクから選び、該当馬がいない場合は見送ります。談話の先頭が◎なら＋3点、△なら−3点、その他は補正なし。能力ランクと最高点は変わりません。馬名を押すと「出走馬分析」に移動します。";
-  panel.replaceChildren(intro,table,help);
-}
-
 function renderAllPanels() {
-  renderStable();
   renderEval();
   renderPace();
   renderOdds();
@@ -2004,7 +2000,16 @@ function demoRace(raceKey) {
   ];
   return {
     ok: true, race,
-    page: { data_html: demoHtml(race), data_text: "" },
+    page: {
+      data_html: demoHtml(race),
+      data_text: [
+        "[1]サンプルスター 騎:甲 師:乙", "【近走】",
+        "26.6.1 川崎1400 12頭4番(内目) 甲 1-1-1-1→1着(1人)",
+        "26.5.1 川崎1400 12頭10番(外目) 甲 3-3-2-2→2着(5人)",
+        "", "[2]ミナミノライト 騎:丙 師:丁", "【近走】",
+        "26.6.1 大井1600 14頭6番(中目) 丙 10-9-8-6→2着(4人)",
+      ].join("\n"),
+    },
     pageLoaded: true,
     horses, results: horses,
     notes: { "demo-1": { note_text: "内枠で揉まれなければ安定。前走は不利あり。" } },
