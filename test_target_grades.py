@@ -105,3 +105,70 @@ class TargetGradesTests(unittest.TestCase):
                                              self.h, list(self.h), "M", {}, False)
         self.assertIsNone(result)
         self.assertTrue(all(h["class_form"] is None for h in self.h.values()))
+
+    def expand(self, grade, estimate):
+        h, sc = self.h["3"], self.s["3"]
+        ctx = tg.nankan_form._context(h, sc, self.totals["3"])
+        return tg._expand(grade, h, sc, 10, ctx, (0, 45), estimate)[0]
+
+    def test_leader_addition_checks_past_pace(self):
+        self.h["3"]["tactic_rank"] = 1
+        self.assertEqual(self.expand("B", .65), "A")
+        self.assertEqual(self.expand("B", .6499), "B")
+        self.h["3"]["review_d"][1][0][6] = 2.1
+        self.assertEqual(self.expand("B", .65), "B")
+        self.h["3"]["review_d"][1].clear()
+        self.assertEqual(self.expand("B", .8), "B")
+
+    def test_competing_signals(self):
+        self.h["3"]["class_form"] = (.7, .30)
+        with patch.object(tg.nankan_form, "_screen", return_value=.75):
+            self.assertEqual(self.expand("B", .65), "A")
+            self.assertEqual(self.expand("B", .64), "B")
+            self.assertEqual(self.expand("S", .8), "S")
+            self.assertEqual(self.expand("A", .15), "A")
+            self.assertEqual(self.expand("E", .8), "E")
+
+    def test_multiple_downward_steps_are_not_chained(self):
+        self.s["5"].update(common_speed_rank=9, score_ability=13, score_6=0)
+        self.h["5"].update(tactic_rank=9, tactic_place=.04, class_form=(.021, .01))
+        # 既存CがDになる場合と、新しい拡大で初めてDになる場合を区別する。
+        self.h["5"]["class_form"] = (.10, .02)
+        self.h["5"]["hist"] = [dict(field_size=10, rank=10, pop=9)] * 3
+        with patch.object(tg, "_estimate", return_value=.04):
+            self.assertEqual(self.check()["馬5"], "D")
+            self.assertIn("速度指数", self.s["5"]["boundary_note"])
+
+    def test_extra_d_limits(self):
+        self.s["3"].update(common_speed_rank=8, score_ability=15)
+        self.h["3"].update(tactic_rank=8, tactic_place=.12)
+        self.assertEqual(self.expand("C", .12), "D")
+        self.assertEqual(self.expand("C", .121), "C")
+        self.h["3"]["tactic_rank"] = 99
+        self.assertEqual(self.expand("C", .05), "C")
+        self.h["3"]["tactic_place"] = -.01
+        self.assertEqual(self.expand("C", .05), "D")
+
+    def test_extra_e_keeps_possible_rebounds(self):
+        self.s["3"].update(common_speed_rank=8, score_ability=27)
+        self.h["3"]["hist"] = [dict(field_size=10, rank=9, pop=8)] * 3
+        self.assertEqual(self.expand("D", .05), "E")
+        self.assertEqual(self.expand("D", .051), "D")
+        self.h["3"]["hist"].pop()
+        self.assertEqual(self.expand("D", .05), "D")
+        self.s["3"].update(score_6=3, score_ability=24)
+        self.h["3"]["class_form"] = (.03, .01)
+        self.assertEqual(self.expand("D", .05), "E")
+        self.s["3"].update(common_speed_rank=5, score_6=5)
+        self.assertEqual(self.expand("D", .05), "C")
+        self.s["3"].update(common_speed_rank=9, score_ability=30)
+        self.h["3"]["tactic_rank"] = 5
+        self.assertEqual(self.expand("D", .04), "C")
+
+    def test_keep_existing_head_to_head_order(self):
+        self.h["3"]["tactic_rank"] = 1
+        links = [dict(winner="馬4", loser="馬3", strength="clear")]
+        with patch.object(tg, "_estimate", return_value=.66):
+            self.assertEqual(self.check(links)["馬3"], "B")
+            self.assertNotIn("sab_note", self.s["3"])
+            self.assertEqual(self.check()["馬3"], "A")

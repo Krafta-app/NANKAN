@@ -123,6 +123,49 @@ def _choice(before, h, sc, size, context, means, estimate):
     return before, ""
 
 
+def _expand(grade, h, sc, size, context, means, estimate):
+    """Sと既存A・Eを固定する。新しい判定からの再昇降は行わない。"""
+    if grade not in ("B", "C", "D") or estimate is None or not context:
+        return grade, ""
+    speed = sc.get("common_speed_rank")
+    ability = sc.get("score_ability")
+    meet = sc.get("score_6")
+    pace, tactic = h.get("tactic_rank"), h.get("tactic_place")
+    review = h.get("review_d") or ()
+    y, win = h["class_form"]
+    if grade == "B" and estimate >= .65:
+        # 最初の通過順を使う先頭予想。過去の前半タイムは同場同距離で標準化済み。
+        starts = review[1][:3] if len(review) >= 2 and review[1] else []
+        if pace == 1 and starts and all(len(r) > 6 and _valid(r[6]) for r in starts):
+            if sum(r[6] for r in starts) / len(starts) <= 1:
+                return "A", "先頭候補で複勝圏の見込みが高く、近走の前半ペースにも無理がない"
+        if win >= .30 and len(review) >= 4 and _valid(review[3]) and _valid(tactic):
+            form, points, _ = context
+            risk = nankan_form._screen(size, nankan_form._num(speed), .65 * review[3] + .35 * tactic,
+                                        points - means[1], form - means[0])
+            if risk >= .75:
+                return "A", "近走の時計と相手比較がともに強く、勝ち切る力にも裏付けがある"
+    if grade == "C" and estimate <= .12 and _valid(speed) and 8 <= speed <= size:
+        if _valid(tactic) and tactic <= .05:
+            return "D", "速度指数が8位以下で、展開を加味した複勝圏の見込みも低い"
+        if _valid(ability) and 0 <= ability <= 15 and _valid(pace) and 8 <= pace <= size:
+            return "D", "能力15点以下で、速度指数と想定位置がともに8番手以下"
+    if grade == "D":
+        # 上位の可能性を先に点検し、E拡大より優先する。
+        if _valid(ability) and ability >= 30 and _valid(pace) and 1 <= pace <= 5:
+            return "C", "能力30点以上で序盤5番手以内を見込み、前残りに注意"
+        if _valid(meet) and meet >= 5 and _valid(speed) and 1 <= speed <= 5:
+            return "C", "対戦評価5点以上で速度指数も5位以内、巻き返しに注意"
+        if estimate <= .05 and _valid(ability) and 0 <= ability <= 27:
+            recent = context[2][:3]
+            if len(recent) == 3 and sum(row[1] for row in recent) / 3 <= .15:
+                return "E", "近3走は頭数を考慮しても後方で、能力評価と複勝圏の見込みも低い"
+            if (ability <= 24 and _valid(speed) and 8 <= speed <= size
+                    and _valid(meet) and 0 <= meet <= 3 and y <= .03):
+                return "E", "補正時計と対戦実績の両面で厳しく、速度指数も8位以下"
+    return grade, ""
+
+
 def apply(grades, horses, scores, names, totals, locks):
     active = {u: h for u, h in horses.items() if not h.get("scratched") and names[u] in grades}
     size = len(active)
@@ -142,7 +185,7 @@ def apply(grades, horses, scores, names, totals, locks):
     avg_rel = sum(rel.values()) / size
     avg_points = sum(totals[u] for u in active) / size
     result = grades.copy()
-    reasons = {}
+    reasons, estimates = {}, {}
     for u, h in active.items():
         name = names[u]
         if sparse:
@@ -154,11 +197,22 @@ def apply(grades, horses, scores, names, totals, locks):
         if u in ready:
             estimate = _estimate(h, scores[u], size, form[u][0] - avg_form, totals[u] - avg_points,
                                  rel[u] - avg_rel, form[u][1])
+        estimates[u] = estimate
         result[name], reasons[u] = _choice(grades[name], h, scores[u], size, contexts[u], means, estimate)
     kawasaki_sab._protect(result, grades, locks)
+    # 直接対戦の保護を反映した従来の最終ランクから、対象馬を一度だけ見直す。
+    current = result.copy()
+    expanded = {}
+    for u, estimate in estimates.items():
+        name = names[u]
+        result[name], expanded[u] = _expand(current[name], active[u], scores[u], size,
+                                            contexts[u], means, estimate)
+    kawasaki_sab._protect(result, current, locks)
     for u, reason in reasons.items():
         name = names[u]
         before, after = grades[name], result[name]
+        if after != current[name]:
+            before, reason = current[name], expanded[u]
         if before == after:
             continue
         sc = scores[u]
