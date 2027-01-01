@@ -743,7 +743,7 @@ function paceGuide(info) {
   return `<summary><strong>展開</strong>${paceSummary(info)}</summary>
     <div class="outlook-body"><p><b>ペースは${speed}</b>　${paceText}</p>
     <p><b>逃げは${lead}</b>　${leadText}</p>
-    <small>南関4場の2026年7月1日〜12月25日を集計。前半3区間の時計と最初のコーナーの先頭で判定。数値は各区分の過去実績です。</small></div>`;
+    <small>南関4場の2026年7月1日〜12月25日を集計。ペースは前半3区間の時計、逃げは序盤の先頭で判定。数値は各区分の過去実績です。</small></div>`;
 }
 
 
@@ -984,9 +984,9 @@ function addRiderGuide(guide, rider, add) {
     return;
   }
   if (rider.conditions[1].type === "先行") {
-    add(guide, "div", "", "通過順の最初の数字で判定。1なら逃げ、1〜3なら先行です。");
+    add(guide, "div", "", "通過順の最初の数字　1＝逃げ、1〜3＝先行");
   }
-  add(guide, "div", "", "緑は今回の馬に当てはまる条件。±は南関平均との差です。");
+  add(guide, "div", "", "緑は今回の馬に該当。±は南関平均との差。");
   const help = add(guide, "details", "");
   add(help, "summary", "", "逃げ率と先行率の見方");
   add(help, "p", "", "逃げ率　近3走で逃げて1着、または3番人気以下で逃げて2着の馬に騎乗し、次走も逃げた割合。");
@@ -1064,6 +1064,9 @@ function renderRiderTendencies(pre, horses) {
       if (!header) return;
       guide = document.createElement("div");
       guide.className = "rider-guide";
+      if (rider.conditions?.[1].type === "先行") {
+        header.textContent = header.textContent.replace(heading, "◆序盤の位置取り");
+      }
       header.after(guide);
       addRiderGuide(guide, rider, add);
     }

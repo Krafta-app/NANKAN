@@ -93,7 +93,7 @@ function guideText(rider) {
   return lines.join(" ");
 }
 assert.doesNotMatch(guideText(pair),/3角|最初のコーナー/);
-assert.match(guideText(pair),/通過順の最初の数字で判定。1なら逃げ、1〜3なら先行/);
+assert.match(guideText(pair),/通過順の最初の数字　1＝逃げ、1〜3＝先行/);
 assert.match(guideText(pair),/6→3→6」.*6番手/);
 assert.match(guideText(atCorner),/前走の最初のコーナーで3番手以内.+次走も最初のコーナーで3番手以内/);
 assert.match(guideText(atCorner),/向正面で逃げ.+3角で先行/);
