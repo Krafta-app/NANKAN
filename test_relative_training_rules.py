@@ -777,6 +777,43 @@ class AbilityAllocationTests(unittest.TestCase):
 
 
 
+class RecoveryPointsTests(unittest.TestCase):
+    hit = {"positions": "6-5-8-7", "rank": 4}
+    miss = {"positions": "6-5-7-7", "rank": 4}
+
+    def test_existing_rule_plus_two_once_per_horse(self):
+        for young in (False, True):
+            for second in (False, True):
+                for mask in range(8):
+                    with self.subTest(young=young, second=second, mask=mask):
+                        runs = [self.hit if mask & (1 << i) else self.miss for i in range(3)]
+                        points = sum(w for i, w in enumerate((4, 2, 2)) if mask & (1 << i))
+                        base = min(5, points // 2 if young else points)
+                        old = 5 if second else base
+                        extra = min(2, 5 - old) if base else 0
+                        self.assertEqual(kb._recovery_points(runs, young, second), (base, old + extra))
+
+    def test_requires_both_moves_in_one_of_the_last_three_runs(self):
+        drop_only = {"positions": "6-5-8-7", "rank": 6}
+        short = {"positions": "8", "rank": 2}
+        self.assertEqual(kb._recovery_points([drop_only, self.miss, short, self.hit], False, False), (0, 0))
+        self.assertEqual(kb._recovery_points([], False, False), (0, 0))
+        self.assertEqual(kb._recovery_points([dict(self.hit, rank=5)], False, False), (4, 5))
+
+    def test_third_start_recovery_in_score_and_total(self):
+        runs = [{"pas": "4-4-4-4", "rank": 4}, {"pas": "3-4-3-3", "rank": 3},
+                {"pas": "6-5-8-7", "rank": 4}]
+        horses = {"3": {"name": "アイノシャンティー", "hist": runs}}
+        relative = ({"3": 25}, {"3": "B"}, "", [], {})
+        with patch.object(kb, "calculate_relative_scores", return_value=relative), \
+                patch.object(kb, "calculate_common_speed_indices", return_value={}):
+            scores, *_ = kb.calculate_horse_scores(horses, {}, "川崎", "1400", False, "C2", 7)
+        info = scores["3"]
+        self.assertIn("【盛り返し】", info["flags"])
+        self.assertEqual((info["recovery_only"], info["score_3"]), (2, 4))
+        self.assertEqual(kb._deterministic_total(info), kb._deterministic_total(dict(info, score_3=2)) + 2)
+
+
 class RaceConditionTests(unittest.TestCase):
     def points(self, comment, days=60, training=15, improvement=0, second=False, recovery=0):
         from race_condition import POLICY, adjustment, signals

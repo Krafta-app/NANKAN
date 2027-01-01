@@ -1603,6 +1603,21 @@ def _front_position_in_field(pas, field_size, fraction=1.0 / 3.0):
     return min(positions) <= threshold
 
 
+def _recovery_points(valid_runs, is_young, tataki_second):
+    """盛り返しの基礎点と、叩き2戦目を含む最終の③を返す。"""
+    points = 0
+    for run, weight in zip(valid_runs, (4, 2, 2)):
+        positions = [int(p) for p in run["positions"].split("-") if p.isdigit()]
+        if (len(positions) >= 2 and max(positions) - positions[0] >= 2
+                and positions[-1] - run["rank"] >= 2):
+            points += weight
+    base = min(5, points // 2 if is_young else points)
+    # 若馬の半減後、該当した馬に一度だけ最大+2。叩き2戦目はすでに満点。
+    if tataki_second:
+        return base, 5
+    return base, min(5, base + 2) if base else 0
+
+
 def _detect_tataki_second(hist, rest_days=75, min_fade_positions=3):
     """前走が2.5ヶ月以上の休み明けで、先行後にばてた馬の叩き2戦目を検出する。
     条件: 前走と前々走が75日以上空いている /
@@ -2911,7 +2926,7 @@ DATA_DIR = "2025data"
 JOCKEY_FILE = os.path.join(DATA_DIR, "2025_NARJockey.csv")
 TRAINER_FILE = os.path.join(DATA_DIR, "2025_NankanTrainer.csv")
 POWER_FILE = os.path.join(DATA_DIR, "2025_騎手パワー.xlsx")
-SCORE_POLICY_VERSION = "v20270101_relative_opponents30"
+SCORE_POLICY_VERSION = "v20270101_relative_opponents30_recovery2"
 
 # 当日各コース横断の調教上位(赤字)への加点。
 # 今走調教(中間追い切り含む)だけを対象に、同日・同じ調教場所・同じメトリクスで10頭以上いる場合のみ、3位以内を対象。
@@ -7032,45 +7047,12 @@ def calculate_horse_scores(
             score_2 += 5
         score_2 = max(0, min(15, score_2))
 
-        # ③盛り返し・叩き2戦目ボーナス(最大+5・合計へ上乗せ)。
-        # 道中2つ以上下げて4角→着順で2つ以上盛り返した実績を前走+4/2走前+2/3走前+2 で評価。
-        # 前走が75日以上の休み明けで、前1/3に先行後3つ以上順位を落とした馬は+5。
-        score_3 = 0
-        if valid_runs:
-            morikaeshi_bonus = 0
-            has_morikaeshi_flag = False
-            bonus_settings = {0: 4, 1: 2, 2: 2}
-
-            for idx, r in enumerate(valid_runs[:3]):
-                p_str = r.get("positions", "")
-                p_list = [int(p) for p in p_str.split('-') if p.isdigit()]
-                final_rank = r.get("rank", 99)
-
-                if len(p_list) >= 2:
-                    first_pos = p_list[0]
-                    last_corner_pos = p_list[-1]
-                    max_pos = max(p_list)
-
-                    is_dropped = (max_pos - first_pos) >= 2
-                    is_recovered = (last_corner_pos - final_rank) >= 2
-
-                    if is_dropped and is_recovered:
-                        morikaeshi_bonus += bonus_settings.get(idx, 0)
-                        has_morikaeshi_flag = True
-
-            if has_morikaeshi_flag:
-                score_3 += morikaeshi_bonus
-                flags.append("【盛り返し】")
-
-        if is_young: score_3 = int(score_3 * 0.5)
-
-        # 過去予想と同じ基礎点を保持し、叩２の変更分は状態補正にまとめる。
-        recovery_only = min(5, score_3)
+        # ③は叩き2戦目と合わせて最大5点。状態補正には強化前の盛り返し点を渡す。
+        recovery_only, score_3 = _recovery_points(valid_runs, is_young, tataki_second)
+        if recovery_only:
+            flags.append("【盛り返し】")
         if tataki_second:
-            score_3 += 5
             flags.append("【叩2】")
-
-        score_3 = max(0, min(5, score_3))
 
         score_4 = 0
         score_chokyo_prev = 0
